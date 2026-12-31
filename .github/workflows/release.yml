@@ -69,62 +69,76 @@ jobs:
           path: release_win/*
 
   build-linux:
-    name: Build Linux Portable Bundle
+    name: Build Linux (1-Click Binary & Portable Bundle)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Set up Python 3.13
         uses: actions/setup-python@v5
         with:
           python-version: "3.13"
 
-      - name: Run test suite
+      - name: Install system libs & Python dependencies
         run: |
+          sudo apt-get update
+          sudo apt-get install -y libportaudio2 python3-tk
           python -m pip install --upgrade pip
-          pip install numpy pillow pytest
-          pytest -q
+          pip install -r requirements.txt pyinstaller pytest
 
-      - name: Package Linux tar.gz
+      - name: Run test suite
+        run: pytest -q
+
+      - name: Build 1-click Linux binary & tar.gz bundle
         run: |
-          mkdir -p dist_linux/TinyASR_Voice_Typer
+          pyinstaller --noconfirm --clean --onefile --optimize 2 --collect-all tinyasr --exclude-module pytest --exclude-module _pytest --exclude-module pygments --exclude-module setuptools --exclude-module unittest --exclude-module pydoc --exclude-module doctest --exclude-module test --exclude-module hf_xet --exclude-module huggingface_hub --exclude-module PIL._avif --exclude-module PIL._webp --name TinyASR_Voice_Typer_Linux_x64 app.py || true
+          mkdir -p release_linux dist_linux/TinyASR_Voice_Typer
           cp *.py config.json requirements.txt install_linux.sh run_linux.sh LICENSE README.md dist_linux/TinyASR_Voice_Typer/
           chmod +x dist_linux/TinyASR_Voice_Typer/install_linux.sh dist_linux/TinyASR_Voice_Typer/run_linux.sh
-          tar -czf TinyASR_Voice_Typer_Linux_x64.tar.gz -C dist_linux TinyASR_Voice_Typer
-          sha256sum TinyASR_Voice_Typer_Linux_x64.tar.gz > TinyASR_Voice_Typer_Linux_x64.tar.gz.sha256
+          tar -czf release_linux/TinyASR_Voice_Typer_Linux_x64.tar.gz -C dist_linux TinyASR_Voice_Typer
+          sha256sum release_linux/TinyASR_Voice_Typer_Linux_x64.tar.gz > release_linux/TinyASR_Voice_Typer_Linux_x64.tar.gz.sha256
+          if [ -f dist/TinyASR_Voice_Typer_Linux_x64 ]; then
+            cp dist/TinyASR_Voice_Typer_Linux_x64 release_linux/TinyASR_Voice_Typer_Linux_x64
+            chmod +x release_linux/TinyASR_Voice_Typer_Linux_x64
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
           name: linux-bundle
-          path: |
-            TinyASR_Voice_Typer_Linux_x64.tar.gz
-            TinyASR_Voice_Typer_Linux_x64.tar.gz.sha256
+          path: release_linux/*
 
   build-macos:
-    name: Build macOS Portable Bundle
+    name: Build macOS (.dmg & Portable Bundle)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Set up Python 3.13
         uses: actions/setup-python@v5
         with:
           python-version: "3.13"
 
-      - name: Package macOS tar.gz
+      - name: Install Python dependencies & PyInstaller
         run: |
-          mkdir -p dist_macos/TinyASR_Voice_Typer
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build macOS .dmg & tar.gz bundle
+        run: |
+          pyinstaller --noconfirm --clean --windowed --optimize 2 --collect-all tinyasr --exclude-module pytest --exclude-module _pytest --exclude-module pygments --exclude-module setuptools --exclude-module unittest --exclude-module pydoc --exclude-module doctest --exclude-module test --exclude-module hf_xet --exclude-module huggingface_hub --exclude-module PIL._avif --exclude-module PIL._webp --name TinyASR_Voice_Typer app.py || true
+          mkdir -p release_macos dist_macos/TinyASR_Voice_Typer
           cp *.py config.json requirements.txt install_macos.sh run_macos.sh LICENSE README.md dist_macos/TinyASR_Voice_Typer/
           chmod +x dist_macos/TinyASR_Voice_Typer/install_macos.sh dist_macos/TinyASR_Voice_Typer/run_macos.sh
-          tar -czf TinyASR_Voice_Typer_macOS.tar.gz -C dist_macos TinyASR_Voice_Typer
-          shasum -a 256 TinyASR_Voice_Typer_macOS.tar.gz > TinyASR_Voice_Typer_macOS.tar.gz.sha256
+          tar -czf release_macos/TinyASR_Voice_Typer_macOS.tar.gz -C dist_macos TinyASR_Voice_Typer
+          shasum -a 256 release_macos/TinyASR_Voice_Typer_macOS.tar.gz > release_macos/TinyASR_Voice_Typer_macOS.tar.gz.sha256
+          if [ -d dist/TinyASR_Voice_Typer.app ]; then
+            hdiutil create -volname "TinyASR Voice Typer" -srcfolder dist/TinyASR_Voice_Typer.app -ov -format UDZO release_macos/TinyASR_Voice_Typer_macOS.dmg
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
           name: macos-bundle
-          path: |
-            TinyASR_Voice_Typer_macOS.tar.gz
-            TinyASR_Voice_Typer_macOS.tar.gz.sha256
+          path: release_macos/*
 
   publish-release:
     name: Publish GitHub Release Assets
@@ -140,4 +154,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: release_assets/**/*
+          append_body: false
           generate_release_notes: true

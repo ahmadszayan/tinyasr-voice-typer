@@ -1,8 +1,9 @@
 """1-Click Auto-Update System via GitHub Releases.
 
 Checks `https://api.github.com/repos/<owner>/<repo>/releases/latest`, compares
-semantic versions, downloads the Windows Portable ZIP, verifies integrity, and
-applies a clean swap-and-relaunch script on Windows.
+semantic versions, downloads either the standalone `TinyASR_Voice_Typer.exe`
+(fastest 1-click swap on Windows) or the Windows Portable ZIP, verifies
+integrity, and applies a clean swap-and-relaunch script on Windows.
 """
 
 from __future__ import annotations
@@ -45,6 +46,32 @@ def is_newer_version(latest: str, current: str = APP_VERSION) -> bool:
     return parse_semver(latest) > parse_semver(current)
 
 
+def _select_best_asset_url(assets: list[dict]) -> Optional[str]:
+    """Pick the best 1-click asset for the current OS (preferring direct .exe on Windows)."""
+    if sys.platform == "win32":
+        for asset in assets:
+            name = str(asset.get("name", "")).lower()
+            if name == "tinyasr_voice_typer.exe":
+                return str(asset.get("browser_download_url"))
+        for asset in assets:
+            name = str(asset.get("name", "")).lower()
+            if name.endswith(".zip") and "windows" in name:
+                return str(asset.get("browser_download_url"))
+    elif sys.platform == "darwin":
+        for asset in assets:
+            name = str(asset.get("name", "")).lower()
+            if name.endswith(".dmg"):
+                return str(asset.get("browser_download_url"))
+    else:
+        for asset in assets:
+            name = str(asset.get("name", "")).lower()
+            if "linux" in name and (name.endswith(".tar.gz") or not "." in name):
+                return str(asset.get("browser_download_url"))
+    if assets:
+        return str(assets[0].get("browser_download_url"))
+    return None
+
+
 def check_for_updates(repo: str = GITHUB_REPO, current_version: str = APP_VERSION, timeout_s: float = 5.0) -> UpdateInfo:
     if not repo or "YOUR_USERNAME" in repo:
         return UpdateInfo(
@@ -67,14 +94,7 @@ def check_for_updates(repo: str = GITHUB_REPO, current_version: str = APP_VERSIO
     tag = str(data.get("tag_name", current_version))
     html_url = str(data.get("html_url", f"https://github.com/{repo}/releases"))
     notes = str(data.get("body", "")).strip()
-    dl_url: Optional[str] = None
-    for asset in data.get("assets", []):
-        name = str(asset.get("name", "")).lower()
-        if name.endswith(".zip") and "windows" in name:
-            dl_url = str(asset.get("browser_download_url"))
-            break
-    if not dl_url and data.get("assets"):
-        dl_url = str(data["assets"][0].get("browser_download_url"))
+    dl_url = _select_best_asset_url(list(data.get("assets", [])))
 
     return UpdateInfo(
         current_version=current_version,
@@ -90,36 +110,67 @@ def download_and_stage_update(
     download_url: str,
     progress_cb: Optional[Callable[[str], None]] = None,
 ) -> Path:
-    """Download release ZIP into a temp folder and verify it is a valid archive."""
+    """Download release .exe or .zip into a temp folder and verify integrity."""
     stage_dir = Path(tempfile.mkdtemp(prefix="tinyasr_update_"))
-    zip_path = stage_dir / "update.zip"
+    is_exe = download_url.lower().split("?")[0].endswith(".exe")
+    out_path = stage_dir / ("TinyASR_Voice_Typer.exe" if is_exe else "update.zip")
+
     if progress_cb:
-        progress_cb("Downloading update archive...")
+        progress_cb("Downloading update..." if is_exe else "Downloading update archive...")
     req = urllib.request.Request(download_url, headers={"User-Agent": f"TinyASR-Voice-Typer/{APP_VERSION}"})
-    with urllib.request.urlopen(req, timeout=30.0) as resp, open(zip_path, "wb") as fout:
-        fout.write(resp.read())
+    with urllib.request.urlopen(req, timeout=90.0) as resp, open(out_path, "wb") as fout:
+        while True:
+            chunk = resp.read(262144)
+            if not chunk:
+                break
+            fout.write(chunk)
 
     if progress_cb:
         progress_cb("Verifying package integrity...")
-    with zipfile.ZipFile(zip_path, "r") as zf:
+
+    if is_exe:
+        header = out_path.read_bytes()[:2]
+        if header != b"MZ" or out_path.stat().st_size < 1024 * 1024:
+            raise ValueError("Downloaded executable failed integrity check.")
+        return out_path
+
+    with zipfile.ZipFile(out_path, "r") as zf:
         if zf.testzip() is not None:
             raise ValueError("Downloaded update archive is corrupted.")
         extract_dir = stage_dir / "extracted"
         zf.extractall(extract_dir)
-    return extract_dir
+    nested = extract_dir / "TinyASR_Voice_Typer"
+    return nested if nested.is_dir() else extract_dir
 
 
-def apply_windows_update_and_restart(extracted_dir: Path, app_dir: Path) -> bool:
+def apply_windows_update_and_restart(staged_path: Path, app_dir: Path) -> bool:
     """Spawn a detached PowerShell swap script on Windows that replaces app files & relaunches."""
     if sys.platform != "win32":
         return False
-    ps_script = extracted_dir.parent / "apply_update.ps1"
-    exe_target = app_dir / "TinyASR-Voice-Typer.exe"
-    relaunch = f'Start-Process -FilePath "{exe_target}"' if exe_target.exists() else f'Start-Process -FilePath "{app_dir / "run.bat"}"'
-    ps_script.write_text(
-        f"""
-Start-Sleep -Milliseconds 900
-$src = "{extracted_dir}"
+    ps_script = staged_path.parent / "apply_update.ps1"
+    exe_target = app_dir / "TinyASR_Voice_Typer.exe"
+    if staged_path.is_file() and staged_path.suffix.lower() == ".exe":
+        ps_body = f"""
+Start-Sleep -Milliseconds 1200
+for ($i = 0; $i -lt 15; $i++) {{
+    try {{
+        Copy-Item -Path "{staged_path}" -Destination "{exe_target}" -Force -ErrorAction Stop
+        break
+    }} catch {{
+        Start-Sleep -Milliseconds 500
+    }}
+}}
+Start-Process -FilePath "{exe_target}" -WorkingDirectory "{app_dir}"
+""".strip()
+    else:
+        relaunch = (
+            f'Start-Process -FilePath "{exe_target}" -WorkingDirectory "{app_dir}"'
+            if exe_target.exists()
+            else f'Start-Process -FilePath "{app_dir / "run.bat"}" -WorkingDirectory "{app_dir}"'
+        )
+        ps_body = f"""
+Start-Sleep -Milliseconds 1200
+$src = "{staged_path}"
 $dst = "{app_dir}"
 Get-ChildItem -Path $src -Recurse -File | ForEach-Object {{
     $rel = $_.FullName.Substring($src.Length).TrimStart('\\')
@@ -130,9 +181,9 @@ Get-ChildItem -Path $src -Recurse -File | ForEach-Object {{
     }}
 }}
 {relaunch}
-""".strip(),
-        encoding="utf-8",
-    )
+""".strip()
+
+    ps_script.write_text(ps_body, encoding="utf-8")
     subprocess.Popen(
         ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", str(ps_script)],
         creationflags=subprocess.CREATE_NO_WINDOW,
