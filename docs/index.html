@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="graphite">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TinyASR Voice Typer — 100% Offline Floating Dictation for Windows, Linux & macOS</title>
+<meta name="description" content="Lightweight, CPU-only, 100% offline floating voice-typing desktop app powered by Telegram TinyASR. 74 languages, ~35 MB per pack, <20 ms start latency." />
+<style>
+  :root, [data-theme="graphite"] {
+    --bg: #141518; --surface: #1b1d22; --surface-2: #23262d; --border: rgba(255,255,255,0.08);
+    --text: #eceef2; --muted: #9aa0ad; --subtle: #6e7582; --accent: #d96b52; --accent-soft: rgba(217,107,82,0.14);
+  }
+  [data-theme="paper"] {
+    --bg: #f5f3ee; --surface: #fbfaf7; --surface-2: #ede9e0; --border: rgba(28,25,23,0.10);
+    --text: #1c1917; --muted: #5c564f; --subtle: #8c857b; --accent: #b84a39; --accent-soft: rgba(184,74,57,0.12);
+  }
+  [data-theme="nordic"] {
+    --bg: #161c24; --surface: #1d2530; --surface-2: #252f3d; --border: rgba(218,229,242,0.09);
+    --text: #e6edf5; --muted: #96a5b8; --subtle: #67778b; --accent: #c96a55; --accent-soft: rgba(201,106,85,0.14);
+  }
+  [data-theme="sand"] {
+    --bg: #ebe4d7; --surface: #f4efe6; --surface-2: #e2d9c9; --border: rgba(54,43,33,0.11);
+    --text: #2a221b; --muted: #66584b; --subtle: #8f7f70; --accent: #9c4b39; --accent-soft: rgba(156,75,57,0.13);
+  }
+  [data-theme="midnight"] {
+    --bg: #0a0b0e; --surface: #12141a; --surface-2: #1a1d26; --border: rgba(255,255,255,0.08);
+    --text: #e9ecf2; --muted: #8f96a6; --subtle: #626978; --accent: #d96b52; --accent-soft: rgba(217,107,82,0.14);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    background: var(--bg); color: var(--text); line-height: 1.6; transition: background .2s, color .2s;
+  }
+  a { color: inherit; text-decoration: none; }
+  .wrap { max-width: 1020px; margin: 0 auto; padding: 0 24px; }
+
+  header {
+    border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 20;
+    background: var(--bg); backdrop-filter: blur(10px);
+  }
+  .nav { display: flex; align-items: center; justify-content: space-between; height: 60px; gap: 16px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
+  .brand-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+  .theme-bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .theme-pill {
+    border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+    padding: 4px 10px; border-radius: 999px; font-size: 12px; cursor: pointer; transition: all .15s;
+  }
+  .theme-pill.active, .theme-pill:hover { color: var(--text); border-color: var(--accent); background: var(--accent-soft); }
+
+  .hero { padding: 72px 0 48px; text-align: center; }
+  .eyebrow {
+    display: inline-block; font-size: 12px; color: var(--muted); border: 1px solid var(--border);
+    background: var(--surface); padding: 4px 12px; border-radius: 999px; margin-bottom: 20px;
+  }
+  h1 { font-size: clamp(32px, 5vw, 48px); font-weight: 650; letter-spacing: -0.03em; line-height: 1.12; margin-bottom: 16px; }
+  .subtitle { max-width: 640px; margin: 0 auto 28px; color: var(--muted); font-size: 16px; }
+
+  .cta-row { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-bottom: 38px; }
+  .btn {
+    padding: 11px 20px; border-radius: 9px; font-size: 14px; font-weight: 600; cursor: pointer;
+    border: 1px solid var(--border); transition: transform .12s, border-color .15s;
+  }
+  .btn:hover { transform: translateY(-1px); }
+  .btn-primary { background: var(--text); color: var(--bg); border-color: transparent; }
+  .btn-secondary { background: var(--surface); color: var(--text); }
+
+  /* Minimal Floating Capsule Preview */
+  .capsule-stage { display: flex; justify-content: center; margin: 12px 0 18px; }
+  .capsule {
+    display: inline-flex; align-items: center; gap: 12px; padding: 10px 16px; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--border); box-shadow: 0 14px 36px rgba(0,0,0,0.22);
+  }
+  .cap-led { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+  .cap-divider { width: 1px; height: 18px; background: var(--border); }
+  .cap-lang { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 6px; background: var(--surface-2); color: var(--text); }
+  .cap-meta { font-size: 12px; color: var(--muted); }
+
+  section { padding: 48px 0; border-top: 1px solid var(--border); }
+  h2 { font-size: 22px; font-weight: 620; letter-spacing: -0.02em; margin-bottom: 8px; }
+  .sec-sub { color: var(--muted); font-size: 14px; margin-bottom: 24px; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px;
+  }
+  .card h3 { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
+  .card p { font-size: 13.5px; color: var(--muted); }
+
+  table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; padding: 12px 16px; border-bottom: 1px solid var(--border); font-size: 13.5px; }
+  th { color: var(--muted); font-weight: 600; background: var(--surface-2); }
+  tr:last-child td { border-bottom: none; }
+  .highlight { font-weight: 600; color: var(--text); }
+
+  .install-tabs { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+  .code-box {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    padding: 16px 18px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px; color: var(--text); overflow-x: auto; display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  }
+  .copy-btn {
+    background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+    padding: 6px 11px; border-radius: 7px; font-size: 12px; cursor: pointer; flex-shrink: 0;
+  }
+
+  footer { border-top: 1px solid var(--border); padding: 28px 0 42px; color: var(--subtle); font-size: 13px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap nav">
+    <div class="brand"><span class="brand-dot"></span><span>TinyASR Voice Typer</span></div>
+    <div class="theme-bar" role="group" aria-label="Theme switcher">
+      <button class="theme-pill active" onclick="setSiteTheme('graphite', this)">Graphite</button>
+      <button class="theme-pill" onclick="setSiteTheme('paper', this)">Warm Paper</button>
+      <button class="theme-pill" onclick="setSiteTheme('nordic', this)">Nordic Slate</button>
+      <button class="theme-pill" onclick="setSiteTheme('sand', this)">Warm Sand</button>
+      <button class="theme-pill" onclick="setSiteTheme('midnight', this)">Ink</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero" style="border-top:none">
+    <span class="eyebrow">Apache-2.0 · 100% Offline · Windows, Linux &amp; macOS</span>
+    <h1>Speak anywhere.<br/>35 MB. Zero cloud.</h1>
+    <p class="subtitle">
+      A calm, focus-safe floating voice-typing capsule powered by Telegram's TinyASR.
+      Works in WhatsApp, VS Code, Chrome, Slack, and Word across 74 languages on any CPU.
+    </p>
+    <div class="cta-row">
+      <a class="btn btn-primary" href="#install">Download v1.0</a>
+      <a class="btn btn-secondary" href="https://github.com/ahmadszayan/tinyasr-voice-typer" target="_blank" rel="noopener">View on GitHub</a>
+    </div>
+    <div class="capsule-stage">
+      <div class="capsule">
+        <span class="cap-led"></span>
+        <span class="cap-meta">Listening · Alt+V</span>
+        <span class="cap-divider"></span>
+        <span class="cap-lang">EN · BN (TinyLID)</span>
+        <span class="cap-divider"></span>
+        <span class="cap-meta">Profile: Chat</span>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Built for real daily use</h2>
+    <p class="sec-sub">Engineered for low latency, quiet audio handling, and strict local privacy.</p>
+    <div class="grid">
+      <div class="card"><h3>Focus-Safe Floating Capsule</h3><p>Never steals cursor focus on Windows (WS_EX_NOACTIVATE), Linux (X11/Wayland), or macOS. Magnetic multi-monitor edge snap &amp; unplug recovery.</p></div>
+      <div class="card"><h3>74 Languages + Live TinyLID</h3><p>Starts with English (~35 MB) out of the box. Download any official pack once with resumable SHA-256 verification, or auto-switch with TinyLID (3.9 MB).</p></div>
+      <div class="card"><h3>Balanced Fan-Noise DSP</h3><p>75 Hz high-pass filter + soft-knee attenuator with 320 ms hold reduces fan/AC hum without cutting off soft speech.</p></div>
+      <div class="card"><h3>Live Meeting Captions</h3><p>Capture Zoom, Meet, or YouTube audio locally via WASAPI Loopback or PulseAudio monitor and export timestamped Markdown notes.</p></div>
+      <div class="card"><h3>Voice Note Drop-Zone</h3><p>Drop WhatsApp .ogg/.opus, .mp3, .wav, or .m4a files to transcribe 100% offline with your Personal Lexicon and spelling memory.</p></div>
+      <div class="card"><h3>Portable USB Mode</h3><p>Run with <code>--portable</code> or a <code>portable.flag</code> file to keep models, config, and personal memory on a single USB drive.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Whisper vs. TinyASR Benchmark</h2>
+    <p class="sec-sub">Why TinyASR runs effortlessly on everyday laptops without a GPU.</p>
+    <table>
+      <thead>
+        <tr><th>Metric</th><th>Whisper (Small / Medium)</th><th>TinyASR Voice Typer</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Model Download Size</td><td>460 MB – 1.5 GB</td><td class="highlight">~30 – 39 MB per language</td></tr>
+        <tr><td>Active RAM Footprint</td><td>1.2 – 3.0 GB</td><td class="highlight">~120 – 220 MB</td></tr>
+        <tr><td>Warm Start Latency</td><td>400 – 1,500 ms</td><td class="highlight">&lt; 20 ms (Warm Rust Daemon)</td></tr>
+        <tr><td>Hardware Requirement</td><td>GPU recommended</td><td class="highlight">100% CPU-Only</td></tr>
+        <tr><td>Privacy &amp; Telemetry</td><td>Local or Cloud API</td><td class="highlight">100% Offline, zero telemetry</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="install">
+    <h2>Install in seconds</h2>
+    <p class="sec-sub">Choose your operating system or package manager.</p>
+    <div class="install-tabs">
+      <button class="theme-pill active" onclick="setInstall('winget', this)">Windows (WinGet)</button>
+      <button class="theme-pill" onclick="setInstall('scoop', this)">Windows (Scoop)</button>
+      <button class="theme-pill" onclick="setInstall('linux', this)">Linux (X11 / Wayland)</button>
+      <button class="theme-pill" onclick="setInstall('macos', this)">macOS (Homebrew)</button>
+      <button class="theme-pill" onclick="setInstall('portable', this)">Portable USB</button>
+    </div>
+    <div class="code-box">
+      <code id="installCmd">winget install TinyASR.VoiceTyper</code>
+      <button class="copy-btn" onclick="copyInstall(this)">Copy</button>
+    </div>
+  </section>
+
+  <section style="max-width:960px;margin:2rem auto;padding:0 1rem;">
+    <h2>Live Capsule &amp; Muted Architectural Themes</h2>
+    <p><img src="assets/demo_capsule.gif" alt="TinyASR Floating Capsule Demo" style="max-width:440px;border-radius:12px;" /></p>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-top:16px;">
+      <img src="assets/preview_graphite.png" alt="Graphite Dark Theme" style="width:100%;border-radius:12px;" />
+      <img src="assets/preview_warm_paper.png" alt="Warm Paper Light Theme" style="width:100%;border-radius:12px;" />
+    </div>
+  </section>
+  <section id="support">
+    <h2>Support Free Open-Source Development</h2>
+    <p class="sec-sub">TinyASR Voice Typer is 100% free and offline. Support development via USDT or USDC on the Solana network (min $1.00, recipient: Ahmad Saqalain Zayan).</p>
+    <div class="code-box">
+      <code id="solAddr">5JDd65yG8raPRbSA6i6mv22oVxaMwNwZegfuRTcn3bDx</code>
+      <button class="copy-btn" onclick="navigator.clipboard.writeText('5JDd65yG8raPRbSA6i6mv22oVxaMwNwZegfuRTcn3bDx');this.textContent='Copied!';setTimeout(()=>this.textContent='Copy Solana Address',2000)">Copy Solana Address</button>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <span>TinyASR Voice Typer · Apache-2.0 License</span>
+  <span>Powered by Telegram TinyASR (CPU-only, offline)</span>
+</footer>
+
+<script>
+const CMDS = {
+  winget: "winget install TinyASR.VoiceTyper",
+  scoop: "scoop install packaging/scoop/tinyasr-voice-typer.json",
+  linux: "./install_linux.sh && ./run_linux.sh",
+  macos: "brew install --cask tinyasr-voice-typer",
+  portable: "python app.py --portable"
+};
+function setSiteTheme(name, el) {
+  document.documentElement.setAttribute("data-theme", name);
+  document.querySelectorAll(".theme-bar .theme-pill").forEach(b => b.classList.remove("active"));
+  if (el) el.classList.add("active");
+}
+function setInstall(key, el) {
+  document.getElementById("installCmd").textContent = CMDS[key];
+  document.querySelectorAll(".install-tabs .theme-pill").forEach(b => b.classList.remove("active"));
+  if (el) el.classList.add("active");
+}
+function copyInstall(btn) {
+  const txt = document.getElementById("installCmd").textContent;
+  if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
+  btn.textContent = "Copied";
+  setTimeout(() => { btn.textContent = "Copy"; }, 1600);
+}
+</script>
+</body>
+</html>

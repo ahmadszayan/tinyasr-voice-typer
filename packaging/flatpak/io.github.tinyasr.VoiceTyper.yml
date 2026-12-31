@@ -1,0 +1,21 @@
+app-id: io.github.tinyasr.VoiceTyper
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: tinyasr-voice-typer
+finish-args:
+  - --share=ipc
+  - --socket=x11
+  - --socket=wayland
+  - --socket=pulseaudio
+  - --device=all
+  - --filesystem=home
+modules:
+  - name: tinyasr-voice-typer
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 run_linux.sh /app/bin/tinyasr-voice-typer
+      - cp -r . /app/share/tinyasr-voice-typer
+    sources:
+      - type: dir
+        path: ../..

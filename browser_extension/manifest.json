@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "TinyASR Voice Typer Companion",
+  "version": "1.0.0",
+  "description": "Connects Google Docs, Gmail, and Notion to your 100% offline TinyASR Voice Typer localhost bridge (127.0.0.1:18765).",
+  "permissions": ["activeTab"],
+  "host_permissions": ["http://127.0.0.1:18765/*"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "TinyASR Companion"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://docs.google.com/*",
+        "https://mail.google.com/*",
+        "https://www.notion.so/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "tinyasr-companion@github.io"
+    }
+  }
+}

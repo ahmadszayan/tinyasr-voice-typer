@@ -1,0 +1,67 @@
+# TinyASR Voice Typer
+
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-5878A8.svg)](LICENSE)
+[![Platforms: Windows | macOS | Linux](https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-3C414A.svg)](#installation)
+[![Offline: 100% Local CPU](https://img.shields.io/badge/Privacy-100%25%20Offline%20CPU-4A5568.svg)](#features)
+[![Languages: 74](https://img.shields.io/badge/Languages-74%20Official%20TinyASR-608AC4.svg)](#5-section-feature-map)
+
+**100% offline, CPU-only, focus-safe floating voice-typing studio powered by Telegram's TinyASR.**  
+Supports all **74 official TinyASR languages** (including English, Bengali + Banglish code-switching, Hindi, Arabic, Spanish, French, German, and more) with zero cloud APIs, zero GPU requirements, and zero subscriptions.
+
+<p align="center">
+  <img src="docs/assets/demo_capsule.gif" alt="TinyASR Floating Capsule Demo" width="440" />
+</p>
+
+<p align="center">
+  <img src="docs/assets/preview_graphite.png" alt="TinyASR Graphite Dark Theme" width="48%" />
+  <img src="docs/assets/preview_warm_paper.png" alt="TinyASR Warm Paper Light Theme" width="48%" />
+</p>
+
+## 1-Click Installation
+
+- **Windows (1-Click Portable `.exe`)**: Download `TinyASR_Voice_Typer.exe` from Releases and double-click — native `tinyasr` Rust engine is bundled inside.
+- **Windows Installer Wizard**: Run `TinyASR_Setup.exe` (or build locally via `build_installer.bat`) with Desktop & Start Menu checkboxes.
+- **macOS**: Run `./install_macos.sh` or install via Homebrew Cask (`packaging/macos/tinyasr-voice-typer.rb`).
+- **Linux (X11 / Wayland)**: Run `./install_linux.sh` or download the 1-file AppImage.
+
+### বাংলায় কুইক স্টার্ট (Quick Start in Bengali)
+1. `TinyASR_Voice_Typer.exe` ডাবল-ক্লিক করে চালু করুন (প্রথমবার ৫-ধাপের স্কিপযোগ্য **Quick Tour** দেখাবে)।
+2. যেকোনো অ্যাপে (Word, Chrome, WhatsApp, VS Code) কার্সর রেখে **`Alt+V`** চাপুন আর কথা বলুন।
+3. **`Alt+L`** চেপে ইংরেজি ও বাংলা (বা আপনার পিন করা ৭৪টি ভাষার যেকোনোটি) তাৎক্ষণিক বদলান।
+
+## 5-Section Feature Map
+
+| Section | What You Can Do |
+|---|---|
+| **Home** | Start/stop dictation, switch Quick Profiles (`Raw / Chat / Email / Code`), view offline WPM & time-saved stats, replay Quick Feature Tour, and see soft GitHub update notices. |
+| **Languages** | Pin & download any of 74 TinyASR models (resumable + SHA-256 verified), enable TinyLID live auto-switching, per-app language memory, and Banglish/Code-Switch smart punctuation. |
+| **Tools** | Audio Drop-Zone (`.ogg/.mp3/.wav/.flac`), Batch Audio Folder Transcriber, Live Meeting Captions (`[You]` vs `[Remote]`), YouTube 42-char `.srt/.vtt` export, offline Action-Item Markdown summary, Daily Scratchpad, Obsidian/Logseq Vault sync, and Clipboard Ring + `+ Pin Template`. |
+| **Smart Rules** | Offline Voice Macros & Chained Workflows (`open calculator`, `morning setup`), Voice Cursor Editing (`delete last word`, `select all`), Safe CLI commands (`git status`, `run tests`), EN/BN Number & Currency formatting, Developer Code mode, Context-Safe Filler Cleaner, Multi-Language Lexicon Packs, and `plugins/` loader. |
+| **Settings** | 5-second Mic Noise Calibration, Hands-Free Auto-Pause & Wake-Word, Push-to-Mute HUD, Audio Clipping & Auto-Reconnect Watchdog, OS Dark/Light auto-sync (5 muted themes), Mini-Dot capsule mode, Incognito mode, RAM auto-unload timer, Localhost `127.0.0.1` REST bridge, and Encrypted `.tinyasr-enc` Backup/Restore. |
+
+## Performance Benchmarks (CPU-Only)
+
+| Metric | Result |
+|---|---|
+| Warm start latency (in-process `tinyasr.Model`) | **< 5 ms** |
+| Single-file Windows `.exe` size (lean build) | **~57.3 MiB** |
+| Model size per language (`.tzf`) | **~35–40 MB** |
+| Cloud / API calls during dictation | **0 (100% Offline)** |
+
+## Publishing Your Own Release on GitHub
+
+1. Verify release readiness: `python release_preflight.py`
+2. Run **`publish_github.bat`** (Windows) or **`./publish_github.sh`** (macOS/Linux) to push `main` + tag `v1.0.0`.
+3. GitHub Actions (`.github/workflows/release.yml`) automatically builds `TinyASR_Voice_Typer.exe`, `TinyASR_Setup.exe`, macOS `.dmg`, Linux AppImage, and optional SignPath.io code signing.
+
+## Support the Project
+
+TinyASR Voice Typer is **100% free, open-source, and offline**. If it saves you time every day, you can support ongoing development via **USDT or USDC on the Solana network**:
+
+- **Network:** Solana (`USDT` or `USDC` only — do not send SOL or other tokens)
+- **Wallet Address:** `5JDd65yG8raPRbSA6i6mv22oVxaMwNwZegfuRTcn3bDx`
+- **Recipient:** Ahmad Saqalain Zayan (Minimum deposit: \$1.00)
+
+## License
+
+Apache-2.0 — see [LICENSE](LICENSE). Built on Telegram's Apache-2.0 [TinyASR](https://huggingface.co/TelegramMessenger/TinyASR).

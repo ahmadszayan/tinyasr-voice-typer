@@ -1,0 +1,19 @@
+# Native pre-built Rust TinyASR wheel (Windows, Linux, macOS — zero compiler needed)
+tinyasr>=0.3.0
+
+# Core Audio & Offline Model Runtime
+sounddevice>=0.4.6
+numpy>=1.24.0
+huggingface_hub>=0.23.0
+
+# UI, Tray, Hotkeys & Clipboard
+Pillow>=10.0.0
+pystray>=0.19.5
+pynput>=1.7.7
+pyperclip>=1.8.2
+
+# Optional Windows Core Audio Ducking (lowers Spotify/YouTube during dictation)
+pycaw>=20240210; sys_platform == "win32"
+
+# Optional Audio Drop-Zone decoding fallback (when ffmpeg is not on PATH)
+soundfile>=0.12.1

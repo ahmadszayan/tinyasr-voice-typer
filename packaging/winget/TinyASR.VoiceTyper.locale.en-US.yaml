@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: TinyASR.VoiceTyper
+PackageVersion: 1.0.0
+PackageLocale: en-US
+Publisher: TinyASR Voice Typer Contributors
+PublisherUrl: https://github.com/ahmadszayan/tinyasr-voice-typer
+PublisherSupportUrl: https://github.com/ahmadszayan/tinyasr-voice-typer/issues
+PackageName: TinyASR Voice Typer
+PackageUrl: https://github.com/ahmadszayan/tinyasr-voice-typer
+License: Apache-2.0
+LicenseUrl: https://github.com/ahmadszayan/tinyasr-voice-typer/blob/main/LICENSE
+ShortDescription: 100% offline floating voice-typing desktop app powered by Telegram TinyASR (74 languages).
+Description: >-
+  TinyASR Voice Typer is a lightweight, CPU-only, 100% offline floating dictation capsule for
+  Windows and Linux. Supports all 74 official TinyASR languages, TinyLID auto language detection,
+  Auto Audio Ducking, Voice Note Drop-Zone transcription, Per-App language switching, and local
+  personal spelling memory.
+Tags:
+  - voice-typing
+  - dictation
+  - speech-to-text
+  - offline
+  - tinyasr
+  - accessibility
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0
