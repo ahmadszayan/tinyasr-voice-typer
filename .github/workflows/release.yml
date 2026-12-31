@@ -44,7 +44,7 @@ jobs:
           "$hash  TinyASR_Voice_Typer_Windows_Portable.zip" | Out-File -Encoding ascii TinyASR_Voice_Typer_Windows_Portable.zip.sha256
           Compress-Archive -Path browser_extension/* -DestinationPath TinyASR_Browser_Extension.zip -Force
 
-      - name: Compile Inno Setup Windows Installer (TinyASR_Voice_Typer_Setup.exe)
+      - name: Compile Inno Setup Windows Installer (TinyASR_Voice_Typer_Setup.exe) & Stage Flat Assets
         shell: pwsh
         run: |
           $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
@@ -56,16 +56,17 @@ jobs:
             $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           }
           & $iscc "packaging\windows\TinyASR_Installer.iss"
+          New-Item -ItemType Directory -Force -Path release_win | Out-Null
+          Copy-Item dist/TinyASR_Voice_Typer.exe release_win/
+          Copy-Item dist_installer/TinyASR_Voice_Typer_Setup.exe release_win/
+          Copy-Item TinyASR_Voice_Typer_Windows_Portable.zip release_win/
+          Copy-Item TinyASR_Voice_Typer_Windows_Portable.zip.sha256 release_win/
+          Copy-Item TinyASR_Browser_Extension.zip release_win/
 
       - uses: actions/upload-artifact@v4
         with:
           name: windows-release
-          path: |
-            dist/TinyASR_Voice_Typer.exe
-            dist_installer/TinyASR_Voice_Typer_Setup.exe
-            TinyASR_Voice_Typer_Windows_Portable.zip
-            TinyASR_Voice_Typer_Windows_Portable.zip.sha256
-            TinyASR_Browser_Extension.zip
+          path: release_win/*
 
   build-linux:
     name: Build Linux Portable Bundle
@@ -138,5 +139,5 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: release_assets/*
+          files: release_assets/**/*
           generate_release_notes: true
