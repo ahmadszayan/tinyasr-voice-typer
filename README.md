@@ -19,8 +19,8 @@ Supports all **74 official TinyASR languages** (including English, Bengali + Ban
 
 ## 1-Click Installation
 
-- **Windows Installer Wizard (Recommended):** Download **`TinyASR_Voice_Typer_Setup.exe`** from Releases for a standard Next → Next install with Desktop & Start Menu shortcuts.
-- **Windows (1-Click Portable `.exe`):** Download **`TinyASR_Voice_Typer.exe`** from Releases and double-click — native `tinyasr` Rust engine is bundled inside.
+- **Windows Installer Wizard (Recommended — Windows 10/11, 64-bit / x64):** Download **`TinyASR_Voice_Typer_Setup.exe`** from Releases for a standard Next → Next install with Desktop & Start Menu shortcuts.
+- **Windows 1-Click Portable `.exe` (Windows 10/11, 64-bit / x64):** Download **`TinyASR_Voice_Typer.exe`** from Releases and double-click — native `tinyasr` Rust engine is bundled inside.
 - **Chrome / Edge / Brave Companion Extension:** Download **`TinyASR_Browser_Extension.zip`** from Releases, unzip it, open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked**. *(Want 1-click Chrome Web Store install? You can help sponsor the one-time \$5 Google Chrome Web Store developer registration fee below!)*
 - **macOS**: Run `./install_macos.sh` or install via Homebrew Cask (`packaging/macos/tinyasr-voice-typer.rb`).
 - **Linux (X11 / Wayland)**: Run `./install_linux.sh` or download the portable bundle from Releases.
