@@ -19,10 +19,11 @@ Supports all **74 official TinyASR languages** (including English, Bengali + Ban
 
 ## 1-Click Installation
 
-- **Windows (1-Click Portable `.exe`)**: Download `TinyASR_Voice_Typer.exe` from Releases and double-click — native `tinyasr` Rust engine is bundled inside.
-- **Windows Installer Wizard**: Run `TinyASR_Setup.exe` (or build locally via `build_installer.bat`) with Desktop & Start Menu checkboxes.
+- **Windows Installer Wizard (Recommended):** Download **`TinyASR_Voice_Typer_Setup.exe`** from Releases for a standard Next → Next install with Desktop & Start Menu shortcuts.
+- **Windows (1-Click Portable `.exe`):** Download **`TinyASR_Voice_Typer.exe`** from Releases and double-click — native `tinyasr` Rust engine is bundled inside.
+- **Chrome / Edge / Brave Companion Extension:** Download **`TinyASR_Browser_Extension.zip`** from Releases, unzip it, open `chrome://extensions`, enable **Developer mode**, and click **Load unpacked**. *(Want 1-click Chrome Web Store install? You can help sponsor the one-time \$5 Google Chrome Web Store developer registration fee below!)*
 - **macOS**: Run `./install_macos.sh` or install via Homebrew Cask (`packaging/macos/tinyasr-voice-typer.rb`).
-- **Linux (X11 / Wayland)**: Run `./install_linux.sh` or download the 1-file AppImage.
+- **Linux (X11 / Wayland)**: Run `./install_linux.sh` or download the portable bundle from Releases.
 
 ### বাংলায় কুইক স্টার্ট (Quick Start in Bengali)
 1. `TinyASR_Voice_Typer.exe` ডাবল-ক্লিক করে চালু করুন (প্রথমবার ৫-ধাপের স্কিপযোগ্য **Quick Tour** দেখাবে)।
@@ -60,6 +61,7 @@ TinyASR Voice Typer is **100% free, open-source, and offline**. If it saves you 
 
 - **Patreon (Monthly or One-Time Shop):** [patreon.com/c/AhmadSZayan](https://www.patreon.com/c/AhmadSZayan)
 - **Crypto — USDT / USDC (Solana network):** `5JDd65yG8raPRbSA6i6mv22oVxaMwNwZegfuRTcn3bDx` *(Solana network only · Min \$1.00)*
+- **Sponsor the Chrome Web Store Listing (\$5 one-time fee):** Publishing `TinyASR_Browser_Extension.zip` directly on the official Chrome Web Store requires a one-time \$5 Google developer registration fee. If you'd like to sponsor this \$5 fee via Patreon or Solana USDT/USDC, the extension will be published to the Chrome Web Store for 1-click installation.
 
 <details>
 <summary>More crypto options (EVM, BTC, LTC)</summary>

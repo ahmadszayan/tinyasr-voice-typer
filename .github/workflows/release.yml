@@ -11,15 +11,15 @@ permissions:
 
 jobs:
   build-windows:
-    name: Build Windows (.exe & Setup Wizard)
+    name: Build Windows (.exe, Setup Wizard & Browser Extension)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
+      - name: Set up Python 3.13 (required by tinyasr>=0.3.0)
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.13"
 
       - name: Install Python dependencies & PyInstaller
         run: |
@@ -29,7 +29,7 @@ jobs:
       - name: Run test suite
         run: pytest -q
 
-      - name: Build lean 1-click TinyASR_Voice_Typer.exe & Portable ZIP
+      - name: Build lean 1-click TinyASR_Voice_Typer.exe, Portable ZIP & Browser Extension ZIP
         shell: pwsh
         run: |
           pyinstaller --noconfirm --clean --onefile --windowed --icon tinyasr.ico --optimize 2 --collect-all tinyasr --exclude-module pytest --exclude-module _pytest --exclude-module pygments --exclude-module setuptools --exclude-module unittest --exclude-module pydoc --exclude-module doctest --exclude-module test --exclude-module tkinter.test --exclude-module hf_xet --exclude-module huggingface_hub --exclude-module PIL._avif --exclude-module PIL._webp --name TinyASR_Voice_Typer app.py
@@ -42,10 +42,20 @@ jobs:
           Compress-Archive -Path dist/TinyASR_Voice_Typer -DestinationPath TinyASR_Voice_Typer_Windows_Portable.zip -Force
           $hash = (Get-FileHash TinyASR_Voice_Typer_Windows_Portable.zip -Algorithm SHA256).Hash
           "$hash  TinyASR_Voice_Typer_Windows_Portable.zip" | Out-File -Encoding ascii TinyASR_Voice_Typer_Windows_Portable.zip.sha256
+          Compress-Archive -Path browser_extension/* -DestinationPath TinyASR_Browser_Extension.zip -Force
 
       - name: Compile Inno Setup Windows Installer (TinyASR_Voice_Typer_Setup.exe)
-        shell: cmd
-        run: iscc packaging\windows\TinyASR_Installer.iss
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "packaging\windows\TinyASR_Installer.iss"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -55,6 +65,7 @@ jobs:
             dist_installer/TinyASR_Voice_Typer_Setup.exe
             TinyASR_Voice_Typer_Windows_Portable.zip
             TinyASR_Voice_Typer_Windows_Portable.zip.sha256
+            TinyASR_Browser_Extension.zip
 
   build-linux:
     name: Build Linux Portable Bundle
@@ -65,7 +76,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.13"
 
       - name: Run test suite
         run: |
@@ -97,7 +108,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.13"
 
       - name: Package macOS tar.gz
         run: |
