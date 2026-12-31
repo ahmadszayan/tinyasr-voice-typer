@@ -56,11 +56,23 @@ Supports all **74 official TinyASR languages** (including English, Bengali + Ban
 
 ## Support the Project
 
-TinyASR Voice Typer is **100% free, open-source, and offline**. If it saves you time every day, you can support ongoing development via **USDT or USDC on the Solana network**:
+TinyASR Voice Typer is **100% free, open-source, and offline**. If it saves you time, you can support ongoing development:
 
-- **Network:** Solana (`USDT` or `USDC` only — do not send SOL or other tokens)
-- **Wallet Address:** `5JDd65yG8raPRbSA6i6mv22oVxaMwNwZegfuRTcn3bDx`
-- **Recipient:** Ahmad Saqalain Zayan (Minimum deposit: \$1.00)
+- **Patreon (Monthly or One-Time Shop):** [patreon.com/c/AhmadSZayan](https://www.patreon.com/c/AhmadSZayan)
+- **Crypto — USDT / USDC (Solana network):** `5JDd65yG8raPRbSA6i6mv22oVxaMwNwZegfuRTcn3bDx` *(Solana network only · Min \$1.00)*
+
+<details>
+<summary>More crypto options (EVM, BTC, LTC)</summary>
+
+- **ETH / Base / Polygon / BSC (USDT, USDC, ETH):** `0xb5bafc4150a48183a74e9d1bcfbb4f24f6196cc1`
+- **Bitcoin (BTC):** `1NapNaZypdjv368Jm3MdCPKZuzVN8jZEk3`
+- **Litecoin (LTC):** `Lb2h8VL32B1rCsQjDjiS2GytVww8RftTPL`
+
+</details>
+
+## Author & Connect
+
+Built by **Ahmad Saqalain Zayan** — [LinkedIn](https://www.linkedin.com/in/ahmadszayan/) · [Guru](https://www.guru.com/freelancers/ahmad-s-zayan) · [Fiverr](https://www.fiverr.com/ahmadszayan?public_mode=true)
 
 ## License
 

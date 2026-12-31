@@ -157,7 +157,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "auto_reconnect_mic": True,
     "spreadsheet_entry_mode": False,
     "workspace_profile": "Personal",
-    "donate_patreon_url": "",
+    "donate_patreon_url": "https://www.patreon.com/c/AhmadSZayan",
     "donate_solana_usdt_usdc": "5JDd65yG8raPRbSA6i6mv22oVxaMwNwZegfuRTcn3bDx",
     "donate_local_info": "USDT / USDC (Solana network only, min $1.00)",
     "hotkey": "Alt+V",

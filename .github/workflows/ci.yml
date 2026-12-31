@@ -22,12 +22,13 @@ jobs:
       - name: Run pytest
         run: pytest -v
 
-  rust-check:
-    name: Rust Helper Check
-    runs-on: windows-latest
+  release-preflight:
+    name: Release Preflight Check
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Cargo check
-        working-directory: rust_helper
-        run: cargo check --release
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify release readiness
+        run: python release_preflight.py

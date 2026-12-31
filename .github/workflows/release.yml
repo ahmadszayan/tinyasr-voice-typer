@@ -1,4 +1,4 @@
-name: Release Windows & Linux Portable Builds
+name: Release Windows, Linux & macOS Builds
 
 on:
   push:
@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   build-windows:
+    name: Build Windows (.exe & Setup Wizard)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,59 +21,43 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Build native Rust TinyASR warm daemon
-        working-directory: rust_helper
-        run: cargo build --release
-
       - name: Install Python dependencies & PyInstaller
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller
+          pip install -r requirements.txt pyinstaller pytest
 
       - name: Run test suite
-        run: |
-          pip install pytest
-          pytest -q
+        run: pytest -q
 
-      - name: Package Windows Portable ZIP
+      - name: Build lean 1-click TinyASR_Voice_Typer.exe & Portable ZIP
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --optimize 2 --collect-all tinyasr --exclude-module pytest --exclude-module _pytest --exclude-module pygments --exclude-module setuptools --exclude-module unittest --exclude-module pydoc --exclude-module doctest --exclude-module test --exclude-module tkinter.test --exclude-module hf_xet --exclude-module huggingface_hub --exclude-module PIL._avif --exclude-module PIL._webp --name TinyASR_Voice_Typer app.py
-          Copy-Item rust_helper/target/release/tinyasr_helper.exe dist/TinyASR_Voice_Typer/
+          pyinstaller --noconfirm --clean --onefile --windowed --icon tinyasr.ico --optimize 2 --collect-all tinyasr --exclude-module pytest --exclude-module _pytest --exclude-module pygments --exclude-module setuptools --exclude-module unittest --exclude-module pydoc --exclude-module doctest --exclude-module test --exclude-module tkinter.test --exclude-module hf_xet --exclude-module huggingface_hub --exclude-module PIL._avif --exclude-module PIL._webp --name TinyASR_Voice_Typer app.py
+          New-Item -ItemType Directory -Force -Path dist/TinyASR_Voice_Typer | Out-Null
+          Copy-Item dist/TinyASR_Voice_Typer.exe dist/TinyASR_Voice_Typer/
           Copy-Item config.json dist/TinyASR_Voice_Typer/
           Copy-Item LICENSE dist/TinyASR_Voice_Typer/
           Copy-Item README.md dist/TinyASR_Voice_Typer/
+          Copy-Item tinyasr.ico dist/TinyASR_Voice_Typer/
           Compress-Archive -Path dist/TinyASR_Voice_Typer -DestinationPath TinyASR_Voice_Typer_Windows_Portable.zip -Force
           $hash = (Get-FileHash TinyASR_Voice_Typer_Windows_Portable.zip -Algorithm SHA256).Hash
           "$hash  TinyASR_Voice_Typer_Windows_Portable.zip" | Out-File -Encoding ascii TinyASR_Voice_Typer_Windows_Portable.zip.sha256
 
-      - name: Compile Inno Setup Windows Installer (TinyASR_Setup.exe)
+      - name: Compile Inno Setup Windows Installer (TinyASR_Voice_Typer_Setup.exe)
         shell: cmd
         run: iscc packaging\windows\TinyASR_Installer.iss
 
-      - name: Sign Windows binaries via SignPath.io (when secrets configured)
-        if: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORGANIZATION_ID != '' }}
-        uses: signpath/github-action-submit-signing-request@v1
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: tinyasr-voice-typer
-          signing-policy-slug: release-signing
-          github-artifact-id: windows-portable
-          wait-for-completion: true
-          output-artifact-directory: signed_windows
-
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-portable
+          name: windows-release
           path: |
+            dist/TinyASR_Voice_Typer.exe
+            dist_installer/TinyASR_Voice_Typer_Setup.exe
             TinyASR_Voice_Typer_Windows_Portable.zip
             TinyASR_Voice_Typer_Windows_Portable.zip.sha256
 
   build-linux:
+    name: Build Linux Portable Bundle
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -82,29 +67,19 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Build native Rust TinyASR warm daemon (Linux)
-        working-directory: rust_helper
-        run: cargo build --release
-
       - name: Run test suite
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
+          pip install numpy pillow pytest
           pytest -q
 
       - name: Package Linux tar.gz
         run: |
           mkdir -p dist_linux/TinyASR_Voice_Typer
           cp *.py config.json requirements.txt install_linux.sh run_linux.sh LICENSE README.md dist_linux/TinyASR_Voice_Typer/
-          cp rust_helper/target/release/tinyasr_helper dist_linux/TinyASR_Voice_Typer/
-          chmod +x dist_linux/TinyASR_Voice_Typer/install_linux.sh dist_linux/TinyASR_Voice_Typer/run_linux.sh dist_linux/TinyASR_Voice_Typer/tinyasr_helper
+          chmod +x dist_linux/TinyASR_Voice_Typer/install_linux.sh dist_linux/TinyASR_Voice_Typer/run_linux.sh
           tar -czf TinyASR_Voice_Typer_Linux_x64.tar.gz -C dist_linux TinyASR_Voice_Typer
           sha256sum TinyASR_Voice_Typer_Linux_x64.tar.gz > TinyASR_Voice_Typer_Linux_x64.tar.gz.sha256
-          chmod +x packaging/linux/build_appimage.sh
-          ./packaging/linux/build_appimage.sh || true
 
       - uses: actions/upload-artifact@v4
         with:
@@ -114,24 +89,24 @@ jobs:
             TinyASR_Voice_Typer_Linux_x64.tar.gz.sha256
 
   build-macos:
+    name: Build macOS Portable Bundle
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Build native Rust TinyASR warm daemon (macOS)
-        working-directory: rust_helper
-        run: cargo build --release
+
       - name: Package macOS tar.gz
         run: |
           mkdir -p dist_macos/TinyASR_Voice_Typer
           cp *.py config.json requirements.txt install_macos.sh run_macos.sh LICENSE README.md dist_macos/TinyASR_Voice_Typer/
-          cp rust_helper/target/release/tinyasr_helper dist_macos/TinyASR_Voice_Typer/
-          chmod +x dist_macos/TinyASR_Voice_Typer/install_macos.sh dist_macos/TinyASR_Voice_Typer/run_macos.sh dist_macos/TinyASR_Voice_Typer/tinyasr_helper
+          chmod +x dist_macos/TinyASR_Voice_Typer/install_macos.sh dist_macos/TinyASR_Voice_Typer/run_macos.sh
           tar -czf TinyASR_Voice_Typer_macOS.tar.gz -C dist_macos TinyASR_Voice_Typer
           shasum -a 256 TinyASR_Voice_Typer_macOS.tar.gz > TinyASR_Voice_Typer_macOS.tar.gz.sha256
+
       - uses: actions/upload-artifact@v4
         with:
           name: macos-bundle
@@ -140,6 +115,7 @@ jobs:
             TinyASR_Voice_Typer_macOS.tar.gz.sha256
 
   publish-release:
+    name: Publish GitHub Release Assets
     needs: [build-windows, build-linux, build-macos]
     runs-on: ubuntu-latest
     steps:

@@ -1,6 +1,5 @@
 # GitHub Sponsor Button Configuration (.github/FUNDING.yml)
-# Supports Patreon (monthly + one-time Shop) and direct USDT/USDC (Solana).
 
-# patreon: your_patreon_username
+patreon: AhmadSZayan
 custom:
-  - "https://github.com/ahmadszayan/tinyasr-voice-typer"
+  - "https://www.patreon.com/c/AhmadSZayan"
