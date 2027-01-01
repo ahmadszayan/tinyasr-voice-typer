@@ -1,0 +1,29 @@
+{
+    "version": "1.1.0",
+    "description": "100% offline, CPU-only, 74-language floating voice-typing studio powered by Telegram's TinyASR.",
+    "homepage": "https://github.com/ahmadszayan/tinyasr-voice-typer",
+    "license": "Apache-2.0",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/ahmadszayan/tinyasr-voice-typer/releases/download/v1.1.0/TinyASR_Voice_Typer_Windows_Portable.zip",
+            "hash": "8dc55cc39e7e2078b9060cdc514d59b20238cd83db4314379e02affeeccce8614"
+        }
+    },
+    "shortcuts": [
+        [
+            "TinyASR_Voice_Typer.exe",
+            "TinyASR Voice Typer"
+        ]
+    ],
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/ahmadszayan/tinyasr-voice-typer/releases/download/v$version/TinyASR_Voice_Typer_Windows_Portable.zip",
+                "hash": {
+                    "url": "$url.sha256"
+                }
+            }
+        }
+    }
+}
