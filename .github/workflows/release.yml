@@ -142,13 +142,19 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release Assets
-    needs: [build-windows, build-linux, build-macos]
+    # macOS is published by its own job, so a slow or failed Mac build cannot hold these files back.
+    needs: [build-windows, build-linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
+          name: windows-release
           path: release_assets
-          merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-bundle
+          path: release_assets
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -171,3 +177,18 @@ jobs:
           git add bucket packaging/winget
           git commit -m "Point Scoop and WinGet manifests at ${GITHUB_REF_NAME}" || exit 0
           git push origin HEAD:main
+
+  publish-macos:
+    name: Add macOS Files to the Release
+    needs: [build-macos, publish-release]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-bundle
+          path: release_assets
+
+      - name: Upload macOS files
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release_assets/**/*
