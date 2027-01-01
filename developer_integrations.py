@@ -172,19 +172,39 @@ class LocalBridgeServer:
         self._stats_provider = stats_provider or (lambda: {"status": "ok"})
         self._httpd: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
+        self.control: Optional[Callable[[str, str], bool]] = None
 
     def start(self) -> int:
         stats_cb = self._stats_provider
+        bridge = self
 
         class _Handler(BaseHTTPRequestHandler):
             def log_message(self, format: str, *args: Any) -> None:
                 return
 
+            def _origin(self) -> str:
+                """The caller's origin if it is a browser extension, else an empty string."""
+                o = self.headers.get("Origin") or ""
+                return o if o.startswith(("chrome-extension://", "moz-extension://")) else ""
+
+            def _allowed(self) -> bool:
+                """Refuse websites. Extensions and local scripts (which send no Origin) may use the bridge."""
+                host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+                if host not in ("127.0.0.1", "localhost") or (self.headers.get("Origin") and not self._origin()):
+                    self._send_json(403, {"error": "forbidden"})
+                    return False
+                return True
+
+            def _cors(self) -> None:
+                if self._origin():
+                    self.send_header("Access-Control-Allow-Origin", self._origin())
+                    self.send_header("Vary", "Origin")
+
             def _send_json(self, code: int, obj: dict[str, Any]) -> None:
                 body = json.dumps(obj).encode("utf-8")
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json")
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._cors()
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
                 self.send_header("Access-Control-Allow-Headers", "Content-Type")
                 self.send_header("Content-Length", str(len(body)))
@@ -193,12 +213,14 @@ class LocalBridgeServer:
 
             def do_OPTIONS(self) -> None:
                 self.send_response(204)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._cors()
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
                 self.send_header("Access-Control-Allow-Headers", "Content-Type")
                 self.end_headers()
 
             def do_GET(self) -> None:
+                if not self._allowed():
+                    return
                 if self.path == "/health":
                     self._send_json(200, {"status": "ok", "service": "tinyasr-local-bridge"})
                 elif self.path == "/stats":
@@ -207,9 +229,21 @@ class LocalBridgeServer:
                     self._send_json(404, {"error": "not_found"})
 
             def do_POST(self) -> None:
-                if self.path == "/format":
-                    length = int(self.headers.get("Content-Length", "0"))
-                    raw = self.rfile.read(min(length, 65536))
+                if not self._allowed():
+                    return
+                length = int(self.headers.get("Content-Length", "0"))
+                if length > 262144:  # never cut a long selection short
+                    self._send_json(413, {"error": "too_long"})
+                    return
+                raw = self.rfile.read(length)
+                if self.path == "/control":
+                    try:
+                        data = json.loads(raw.decode("utf-8"))
+                        ok = bridge.control is not None and bridge.control(str(data.get("action", "")), str(data.get("value", "")))
+                    except Exception:
+                        ok = False
+                    self._send_json(200 if ok else 400, {"ok": bool(ok)})
+                elif self.path == "/format":
                     try:
                         data = json.loads(raw.decode("utf-8"))
                         out = format_selected_text_offline(str(data.get("text", "")), str(data.get("command", "")))

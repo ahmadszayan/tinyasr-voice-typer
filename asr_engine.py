@@ -357,6 +357,7 @@ class TinyASRStreamSession:
         self._cmd_override = cmd_override
 
         self._proc: Optional[subprocess.Popen] = None
+        self.done = threading.Event()  # set once the last words have been delivered
         self._native_stream = None
         self._audio_queue: queue.Queue[Optional[bytes]] = queue.Queue(maxsize=120)
         self._running = False
@@ -427,6 +428,7 @@ class TinyASRStreamSession:
                     pass
                 self._native_stream = None
                 self._running = False
+                self.done.set()
 
         threading.Thread(target=_worker, daemon=True, name="TinyASRNativeStream").start()
 
@@ -459,7 +461,7 @@ class TinyASRStreamSession:
         self._committed_any = False
 
         threading.Thread(target=self._writer_loop, args=(proc,), daemon=True).start()
-        threading.Thread(target=self._reader_loop, args=(proc,), daemon=True).start()
+        threading.Thread(target=lambda: (self._reader_loop(proc), self.done.set()), daemon=True).start()
         threading.Thread(target=self._stderr_loop, args=(proc,), daemon=True).start()
 
     def push_pcm16(self, pcm_bytes: bytes) -> None:

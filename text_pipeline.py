@@ -25,7 +25,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Mapping, Optional
 
-from memory_store import MemoryStore
+from memory_store import MemoryStore, whole_word_pattern
 
 
 @dataclass(frozen=True)
@@ -127,10 +127,7 @@ def apply_snippets(text: str, snippets: Mapping[str, str]) -> str:
         reverse=True,
     )
     for trigger, replacement in pairs:
-        if trigger.isascii():
-            pat = re.compile(r"(?<!\w)" + re.escape(trigger) + r"(?!\w)", re.IGNORECASE)
-        else:
-            pat = re.compile(re.escape(trigger), re.IGNORECASE)
+        pat = whole_word_pattern(trigger)
         out = pat.sub(lambda _: replacement, out)
     return out
 

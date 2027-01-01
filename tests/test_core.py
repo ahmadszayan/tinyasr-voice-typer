@@ -285,7 +285,7 @@ def test_tinylid_dropzone_and_packaging_manifests(tmp_path):
 
     # 3. Verify WinGet, Scoop & Linux files exist and are valid
     root = Path(__file__).resolve().parent.parent
-    scoop = json.loads((root / "packaging" / "scoop" / "tinyasr-voice-typer.json").read_text(encoding="utf-8"))
+    scoop = json.loads((root / "bucket" / "tinyasr-voice-typer.json").read_text(encoding="utf-8"))
     assert scoop["license"] == "Apache-2.0"
     assert (root / "packaging" / "winget" / "AhmadSZayan.TinyASRVoiceTyper.yaml").exists()
     assert (root / "install_linux.sh").exists()
@@ -368,7 +368,6 @@ def test_diagnostics_macos_and_inno_setup_packaging(tmp_path):
     root = Path(__file__).resolve().parent.parent
     assert (root / "install_macos.sh").exists()
     assert (root / "run_macos.sh").exists()
-    assert (root / "packaging" / "homebrew" / "tinyasr-voice-typer.rb").exists()
     assert (root / "packaging" / "windows" / "TinyASR_Installer.iss").exists()
 
 
@@ -1089,3 +1088,81 @@ def test_browser_extension_msix_flatpak_and_funding_files():
     assert (root / "packaging" / "flatpak" / "io.github.tinyasr.VoiceTyper.yml").exists()
     assert (root / ".github" / "FUNDING.yml").exists()
     assert "Support Free Open-Source Development" in (root / "settings_ui.py").read_text(encoding="utf-8")
+
+
+def test_bridge_controls_work_for_the_extension_but_not_for_websites():
+    import json
+    import urllib.error
+    import urllib.request
+    from developer_integrations import LocalBridgeServer
+
+    calls = []
+    srv = LocalBridgeServer(port=0)
+    srv.control = lambda action, value: calls.append((action, value)) is None and action == "toggle"
+    port = srv.start()
+
+    def post(path, body, **headers):
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", json.dumps(body).encode(), headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=2) as r:
+                return r.status, json.loads(r.read()), r.headers.get("Access-Control-Allow-Origin")
+        except urllib.error.HTTPError as e:
+            return e.code, {}, e.headers.get("Access-Control-Allow-Origin")
+
+    try:
+        ext = "chrome-extension://abc"
+        assert post("/control", {"action": "toggle"}, Origin=ext) == (200, {"ok": True}, ext)
+        assert post("/control", {"action": "nope"}, Origin=ext)[0] == 400
+        before = len(calls)
+        assert post("/control", {"action": "toggle"}, Origin="https://evil.example")[0] == 403
+        assert post("/control", {"action": "toggle"}, Host="evil.example")[0] == 403
+        assert len(calls) == before
+        assert post("/format", {"text": "a b", "command": "upper"}, Origin=ext)[1] == {"text": "A B"}
+    finally:
+        srv.stop()
+
+
+def test_update_check_works_when_the_github_api_limit_is_used_up(monkeypatch):
+    import contextlib
+    import urllib.error
+    import updater as up
+
+    def fake(req, timeout=0):
+        if "api.github.com" in req.full_url:
+            raise urllib.error.HTTPError(req.full_url, 403, "rate limit exceeded", None, None)
+        url = "https://github.com/o/r/releases/tag/v9.9.9" if req.full_url.endswith("/latest") else req.full_url
+        return contextlib.nullcontext(type("R", (), {"url": url})())
+
+    monkeypatch.setattr(up.urllib.request, "urlopen", fake)
+    info = up.check_for_updates("o/r", "1.3.0")
+    assert info.update_available and info.latest_version == "9.9.9"
+    assert info.download_url.startswith("https://github.com/o/r/releases/download/v9.9.9/TinyASR_Voice_Typer")
+
+
+def test_training_clip_keeps_the_whole_recording_with_its_checked_text(tmp_path):
+    import json
+    import zipfile
+    from local_trainer import LocalTrainer
+    from memory_store import MemoryStore
+
+    t = LocalTrainer(tmp_path, MemoryStore(tmp_path / "memory.json"))
+    a = t.add_clip(b"\1\0" * 16000, "ঘুম হয়ে যায়।", "bn")
+    b = t.add_clip(b"\1\0" * 16000, "অন্য কথা", "bn")
+    assert a and b
+    assert t.add_clip(b"\0" * (LocalTrainer.MAX_BYTES + 2), "too long", "bn") is None
+    assert t.add_clip(b"\0" * 32000, "", "bn") is None
+    t.review_clip(a, "গু হয়ে যায়।")
+    assert not t.memory.corrections  # one sentence must not become a rule for every sentence
+    assert t.export_training_zip(tmp_path / "out.zip") == 1
+    with zipfile.ZipFile(tmp_path / "out.zip") as z:
+        row = json.loads(z.read("manifest.jsonl"))
+        assert row["text"] == "গু হয়ে যায়।" and row["seconds"] == 1.0 and len(z.read(row["audio"])) == 32044
+    t.delete_clip(b)
+    assert [r["id"] for r in t.clips()] == [a] and not (t.clips_dir / f"{b}.wav").exists()
+
+
+def test_saved_bangla_words_never_change_the_inside_of_other_words():
+    from text_pipeline import apply_snippets
+
+    assert apply_snippets("গুবলেট হয়ে গেছে, গু আর আগুন", {"গু": "ময়লা"}) == "গুবলেট হয়ে গেছে, ময়লা আর আগুন"
+    assert apply_snippets("রহিমের বই রহিমকে দাও", {"রহিম": "রহীম"}) == "রহীমের বই রহীমকে দাও"

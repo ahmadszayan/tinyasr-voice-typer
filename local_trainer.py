@@ -11,6 +11,8 @@ Privacy-First Design:
 from __future__ import annotations
 
 import json
+import threading
+import zipfile
 import urllib.parse
 import uuid
 import wave
@@ -24,11 +26,81 @@ from version import APP_VERSION, GITHUB_REPO
 
 
 class LocalTrainer:
+    MAX_BYTES = 30 * 32000  # 30 seconds of 16 kHz audio; longer clips are not useful for training
+
     def __init__(self, base_dir: Path, memory: MemoryStore) -> None:
         self.training_dir = base_dir / "user_data" / "training"
         self.clips_dir = self.training_dir / "clips"
         self.manifest_path = self.training_dir / "manifest.jsonl"
         self.memory = memory
+        self._lock = threading.RLock()
+
+    # ── Recordings for training: one clip with the full text spoken in it ────
+
+    def _rows(self) -> list[dict[str, Any]]:
+        rows = []
+        if self.manifest_path.exists():
+            for line in self.manifest_path.read_text(encoding="utf-8").splitlines():
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    continue
+        return rows
+
+    def _write(self, rows: list[dict[str, Any]]) -> None:
+        self.training_dir.mkdir(parents=True, exist_ok=True)
+        tmp = self.manifest_path.with_suffix(".tmp")
+        tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+        tmp.replace(self.manifest_path)
+
+    def add_clip(self, pcm16: bytes, heard: str, lang: str) -> Optional[str]:
+        """Save one whole dictation. It counts for training only after the user checks its text."""
+        if not heard.strip() or not 16000 <= len(pcm16) <= self.MAX_BYTES:
+            return None
+        cid = uuid.uuid4().hex[:12]
+        with self._lock:
+            self.clips_dir.mkdir(parents=True, exist_ok=True)
+            with wave.open(str(self.clips_dir / f"{cid}.wav"), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(16000)
+                wf.writeframes(pcm16)
+            self._write(self._rows() + [{
+                "id": cid, "timestamp": datetime.now(timezone.utc).isoformat(), "audio": f"clips/{cid}.wav",
+                "raw_asr": heard.strip(), "text": heard.strip(), "lang": lang,
+                "seconds": round(len(pcm16) / 32000, 2), "reviewed": False,
+            }])
+        return cid
+
+    def clips(self) -> list[dict[str, Any]]:
+        """Saved recordings, newest first. Older entries without a matching recording are left out."""
+        return [r for r in reversed(self._rows()) if "reviewed" in r and (self.training_dir / str(r.get("audio"))).is_file()]
+
+    def review_clip(self, cid: str, text: str) -> None:
+        with self._lock:
+            rows = self._rows()
+            for r in rows:
+                if r.get("id") == cid and text.strip():
+                    r["text"], r["reviewed"] = text.strip(), True
+            self._write(rows)
+
+    def delete_clip(self, cid: str) -> None:
+        with self._lock:
+            rows = self._rows()
+            for r in rows:
+                if r.get("id") == cid and "reviewed" in r:
+                    (self.clips_dir / f"{cid}.wav").unlink(missing_ok=True)
+            self._write([r for r in rows if r.get("id") != cid])
+
+    def export_training_zip(self, out: Path) -> int:
+        """Write the checked recordings and their text to one file. Nothing is sent anywhere."""
+        ready = [r for r in self.clips() if r["reviewed"]]
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            keys = ("audio", "text", "raw_asr", "lang", "seconds")
+            z.writestr("manifest.jsonl", "".join(json.dumps({k: r[k] for k in keys}, ensure_ascii=False) + "\n" for r in ready))
+            for r in ready:
+                z.write(self.training_dir / r["audio"], r["audio"])
+        return len(ready)
 
     def record_training_sample(
         self,

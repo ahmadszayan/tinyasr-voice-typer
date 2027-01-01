@@ -22,6 +22,20 @@ EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 PHONE_RE = re.compile(r"\+?\d[\d\s\-()]{7,}\d")
 
 
+_BN = r"\w\u0980-\u09FF"
+_BN_SUFFIX = r"(?:টি|টা|গুলো|গুলি|দের|রা|কে|তে|য়ের|য়ে|ের|ে|র|য়|ও|ই)?"
+
+
+def whole_word_pattern(phrase: str) -> "re.Pattern[str]":
+    """Match a saved word only as a whole word, never inside another one (গু must not change গুবলেট).
+
+    A Bangla word may still carry a common ending: a rule for রহিম also covers রহিমের.
+    """
+    if phrase.isascii():
+        return re.compile(r"(?<!\w)" + re.escape(phrase) + r"(?!\w)", re.IGNORECASE)
+    return re.compile(rf"(?<![{_BN}])" + re.escape(phrase) + rf"(?={_BN_SUFFIX}(?![{_BN}]))", re.IGNORECASE)
+
+
 @dataclass
 class MemoryStore:
     path: Path
@@ -98,10 +112,7 @@ class MemoryStore:
         # 1. Personal Lexicon first (cross-language: works in ANY active speech model)
         lex_pairs = sorted(self.personal_lexicon.items(), key=lambda kv: len(kv[0]), reverse=True)
         for alias, exact in lex_pairs:
-            if alias.isascii():
-                pat = re.compile(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", re.IGNORECASE)
-            else:
-                pat = re.compile(re.escape(alias), re.IGNORECASE)
+            pat = whole_word_pattern(alias)
             out = pat.sub(lambda _: exact, out)
 
         # 2. Exact phrase/word corrections (longest first)
@@ -114,10 +125,7 @@ class MemoryStore:
             r = str(item.get("right", ""))
             if not w or not r:
                 continue
-            if w.isascii():
-                pat = re.compile(r"(?<!\w)" + re.escape(w) + r"(?!\w)", re.IGNORECASE)
-            else:
-                pat = re.compile(re.escape(w), re.IGNORECASE)
+            pat = whole_word_pattern(w)
             out = pat.sub(lambda _: r, out)
 
         # 3. Lightweight fuzzy single-word correction for minor ASR misspellings
@@ -132,7 +140,7 @@ class MemoryStore:
             tokens = re.split(r"(\s+)", out)
             for idx, tok in enumerate(tokens):
                 clean_tok = tok.strip(".,!?;:।\"'()")
-                if len(clean_tok) < 4:
+                if len(clean_tok) < 4 or not clean_tok.isascii():  # in Bangla a near match is usually another real word
                     continue
                 low_tok = clean_tok.lower()
                 best_right: Optional[str] = None

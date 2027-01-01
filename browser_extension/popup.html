@@ -2,20 +2,55 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>TinyASR Companion</title>
+  <title>TinyASR</title>
   <style>
-    body { width: 250px; margin: 0; padding: 14px; font-family: "Segoe UI", system-ui, sans-serif; background: #1C1E22; color: #EBEEF3; }
-    h3 { margin: 0 0 6px; font-size: 14px; }
-    p { margin: 0 0 10px; font-size: 12px; color: #98A0AD; }
-    #status { padding: 8px 10px; border-radius: 8px; background: #26292F; font-size: 12px; margin-bottom: 10px; }
-    button { width: 100%; border: 0; border-radius: 8px; padding: 8px; background: #5878A8; color: #FFF; font-weight: 600; cursor: pointer; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { width: 312px; margin: 0; padding: 16px; font: 13px/1.45 "Segoe UI", "Nirmala UI", system-ui, sans-serif; background: #181A1F; color: #F1F3F6; }
+    header { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+    header img { width: 32px; height: 32px; }
+    header b { display: block; font-size: 15px; line-height: 1.2; }
+    .muted { color: #A0A7B4; font-size: 12px; }
+    section { background: #20232B; border: 1px solid #2F3441; border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+    h2 { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: #A0A7B4; }
+    button, select { font: inherit; color: #F1F3F6; background: #2A2F3B; border: 1px solid #3B4252; border-radius: 9px; padding: 7px 10px; cursor: pointer; }
+    button:hover, select:hover { background: #333948; }
+    :focus-visible { outline: 2px solid #7FA0DC; outline-offset: 2px; }
+    #mic { width: 100%; height: 42px; border: 0; border-radius: 21px; font-weight: 600; font-size: 14px; color: #fff; background: #4A73C4; }
+    #mic:hover { background: #5680D0; }
+    #mic.rec { background: #BC543C; }
+    label.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    #langrow { margin-top: 10px; } select { max-width: 170px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .grid button { text-align: left; }
+    input { width: 18px; height: 18px; accent-color: #4A73C4; }
+    #note:empty { display: none; } #note { margin-top: 8px; }
+    .stats { display: flex; gap: 20px; } .stats b { font-size: 17px; display: block; line-height: 1.2; }
   </style>
 </head>
 <body>
-  <h3>TinyASR Companion</h3>
-  <p>100% offline localhost bridge (127.0.0.1:18765)</p>
-  <div id="status">Checking local bridge...</div>
-  <button id="refresh">Check Connection</button>
+  <header><img src="icons/icon128.png" alt="" /><div><b>TinyASR</b><span id="status" class="muted" role="status"></span></div></header>
+  <section id="offline" hidden>
+    <p id="help" style="margin:0 0 10px"></p>
+    <button id="retry"></button>
+  </section>
+  <div id="online" hidden>
+    <section>
+      <button id="mic"></button>
+      <label class="row" id="langrow"><span data-t="lang"></span><select id="lang"></select></label>
+    </section>
+    <section>
+      <h2 data-t="tidy"></h2>
+      <div class="grid">
+        <button data-cmd="trim"></button><button data-cmd="bullets"></button>
+        <button data-cmd="numbers"></button><button data-cmd="title"></button>
+        <button data-cmd="upper"></button><button data-cmd="lower"></button>
+      </div>
+      <div id="note" class="muted" role="status"></div>
+    </section>
+    <section class="stats"><div><b id="words"></b><span class="muted" data-t="words"></span></div><div><b id="mins"></b><span class="muted" data-t="mins"></span></div></section>
+  </div>
+  <section style="margin:0"><label class="row"><span data-t="button"></span><input type="checkbox" id="button" /></label></section>
   <script src="popup.js"></script>
 </body>
 </html>

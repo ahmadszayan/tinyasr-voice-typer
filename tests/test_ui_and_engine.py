@@ -8,6 +8,7 @@ import time
 import types
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -202,6 +203,7 @@ def running_app(monkeypatch, tmp_path):
     monkeypatch.setattr(app_mod.Win32HotkeyListener, "start", lambda self: None)
     monkeypatch.setattr(app_mod.Win32HotkeyListener, "update_hotkeys", lambda self, a, b: None)
     monkeypatch.setattr(app_mod, "list_input_microphones", lambda: [])
+    monkeypatch.setattr(app_mod.AppLauncher, "load_in_background", lambda self: None)
     a = app_mod.TinyASRCapsuleApp()
     errors = []
     a.root.report_callback_exception = lambda *e: errors.append(e)
@@ -257,6 +259,8 @@ def test_capsule_shapes_resize_the_window(running_app):
         a.root.update()
         sizes[shape] = a.CAPSULE_W
         assert "mic" in a._hitboxes
+    a._set_capsule_shape("normal")
+    assert a.CAPSULE_W <= 180 * a.ui_scale and "menu" in a._hitboxes
     assert sizes["mini_dot"] < sizes["compact"] < sizes["normal"] < sizes["large"]
 
 
@@ -270,3 +274,148 @@ def test_spreadsheet_and_terminal_commands_are_connected(running_app, monkeypatc
     a._handle_committed_text("apples next cell twelve next row", "en")
     a._handle_committed_text("git status", "en")
     assert keys == ["tab", "enter"] and typed[0] == "apples" and typed[-1] == "git status"
+
+
+def test_macos_build_cannot_block_windows_and_linux_release():
+    text = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    publish = text.split("  publish-release:")[1].split("  publish-macos:")[0]
+    assert "needs: [build-windows, build-linux]" in publish and "macos-bundle" not in publish
+    assert "needs: [build-macos, publish-release]" in text.split("  publish-macos:")[1]
+
+
+@pytest.mark.parametrize("raw", ["আমি ভালো আছি।.", "আমি ভালো আছি। .", "আমি ভালো আছি। ।", "আমি ভালো আছি।।", "আমি ভালো আছি."])
+def test_bangla_sentence_ends_with_one_dari(raw):
+    from text_pipeline import process_dictated_text
+
+    assert process_dictated_text(raw, lang_code="bn").text == "আমি ভালো আছি।"
+
+
+def test_sentences_are_typed_in_the_order_they_were_spoken(running_app, monkeypatch):
+    a, done = running_app, []
+
+    def handle(text, lang):
+        time.sleep(0.2 if text == "first" else 0)
+        done.append(text)
+
+    monkeypatch.setattr(a, "_handle_committed_text", handle)
+    for text in ("first", "second", "third"):
+        a._ui_queue.put(("commit", text, "bn"))
+    end = time.monotonic() + 3
+    while len(done) < 3 and time.monotonic() < end:
+        a.root.update()
+        time.sleep(0.01)
+    assert done == ["first", "second", "third"]
+
+
+def test_english_words_do_not_switch_bangla_dictation_to_the_english_pack(running_app, monkeypatch):
+    a, started = running_app, []
+    monkeypatch.setattr(app_mod, "is_pack_installed", lambda code, d: True)
+    monkeypatch.setattr(a, "_start_engine", started.append)
+    monkeypatch.setattr(a, "_stop_engine", lambda flush=True: None)
+    monkeypatch.setattr(a, "_push_audio", lambda pcm: None)
+    a._recording = True
+    try:
+        for current, heard, expected in (("bn", "en", "bn"), ("en", "bn", "bn"), ("bn", "ar", "ar")):
+            a.cfg["language"], a._lid_state = current, "running"
+            a._language_detected(a._session_id, heard)
+            assert a.cfg["language"] == expected and a._lid_state == "done"
+    finally:
+        a._recording = False
+    assert started == ["bn", "ar"]
+
+
+def test_commands_survive_small_recognition_mistakes(tmp_path):
+    from voice_accessibility import match_cursor_edit_command
+    from voice_macros import VoiceMacroEngine
+
+    m = VoiceMacroEngine(tmp_path)
+    for said, target in {
+        "Open calculators.": "open_calculator", "Please open the calculator.": "open_calculator", "open note pad": "open_notepad",
+        "ক্যালকুলেটার খোলো।": "open_calculator", "Volume up!": "volume_up", "Volume down.": "volume_down", "ভলিউম কমাও।": "volume_down",
+    }.items():
+        assert m.match(said) is not None and m.match(said).target == target, said
+    for said in ("I need to open calculator later", "Don't open calculator", "close browser", "open calendar", "volume app",
+                 "The volume went down", "lock the door"):
+        assert m.match(said) is None, said
+    assert match_cursor_edit_command("Delete last words.").action == "delete_last_word"
+    assert match_cursor_edit_command("delete the last world war chapter") is None
+
+
+def test_open_any_installed_app_by_name():
+    from voice_match import AppLauncher
+
+    a = AppLauncher({"Google Chrome": "chrome-id", "Word": "word-id", "Blender 5.3": "blender-id", "Uninstall Blender": "bad",
+                     "Cheat Engine": "ce", "Cheat Engine (64-bit)": "ce64", "Visual Studio Code": "code-id"})
+    for said, target in {"Open Chrome.": "chrome-id", "ক্রোম খুলে দাও।": "chrome-id", "ওয়ার্ড খোলো": "word-id", "open blender": "blender-id",
+                         "launch VS Code please": "code-id", "open cheat engine": "ce", "ওপেন করো ইউটিউব": "https://www.youtube.com"}.items():
+        assert a.find(said) is not None and a.find(said)[1] == target, said
+    for said in ("open the door", "Open Chrome and search for shoes today", "chrome is open", "start", "দরজা খোলো", "uninstall blender"):
+        assert a.find(said) is None, said
+
+
+@pytest.mark.parametrize("rate", [16000, 44100, 48000])
+def test_microphone_audio_is_resampled_cleanly(rate):
+    from audio_dsp import StreamResampler
+
+    def run(freq):
+        x = 0.5 * np.sin(2 * np.pi * freq * np.arange(rate) / rate)
+        r, step = StreamResampler(rate), int(rate * 0.16)
+        return np.frombuffer(b"".join(r.process(x[i:i + step]) for i in range(0, rate, step)), "<i2")[800:-800] / 32767.0
+
+    tone = run(1000)
+    assert abs(len(tone) + 1600 - 16000) <= 2
+    spectrum = np.abs(np.fft.rfft(tone * np.hanning(len(tone))))
+    peak = int(spectrum.argmax())
+    assert abs(peak * 16000 / len(tone) - 1000) < 3
+    spectrum[peak - 4:peak + 5] = 0
+    assert spectrum.max() < 0.01 * len(tone) * 0.25
+    if rate > 20000:
+        assert np.abs(run(10000)).max() < 0.005
+
+
+def test_command_prompt_runs_without_a_macro():
+    from voice_match import AppLauncher
+
+    a = AppLauncher({"Command Prompt": "cmd-id", "Node.js command prompt": "node-id", "Task Manager": "task-id"})
+    for said in ("Run command prompt.", "কমান্ড প্রম্পট রান করো।", "আমার পিসিতে কমান্ড প্রম্পট রান করো", "Command Prompt চালাও", "open cmd"):
+        assert a.find(said) is not None and a.find(said)[1] == "cmd-id", said
+    assert a.choices("comm")[0] == ("Command Prompt", "installed_app", "cmd-id")
+    assert a.choices("টাস্ক ম্যানেজার")[0][2] == "task-id"
+
+
+def test_macro_is_added_by_picking_a_name(running_app, monkeypatch):
+    a = running_app
+    a.app_launcher._set({"Command Prompt": "cmd-id", "Google Chrome": "chrome-id"})
+    a.open_settings()
+    a._go("rules", "commands")
+    a.root.update()
+    do = [w for w in _walk(a._page) if hasattr(w, "entry")][1]
+    do.entry.focus_force()
+    a.root.update()
+    do.entry.insert(0, "comm")
+    do.entry.event_generate("<KeyRelease>", keysym="m")
+    a.root.update()
+    shown = [w.button.text for w in _walk(a._page) if hasattr(w, "button")]
+    assert "Command Prompt" in shown and "Google Chrome" not in shown
+    button = next(w for w in _walk(a._page) if getattr(getattr(w, "button", None), "text", "") == "Command Prompt")
+    button.button.invoke()
+    add = next(w for w in _walk(a._page) if getattr(getattr(w, "button", None), "text", "") == "+ Add Macro")
+    add.button.invoke()
+    a.root.update()
+    m = a.macros.match("open command prompt")
+    assert (m.action_type, m.target, m.label) == ("installed_app", "cmd-id", "Command Prompt")
+    opened = []
+    monkeypatch.setattr("voice_macros.open_installed_app", opened.append)
+    assert a.macros.try_execute("Open command prompts.").executed and opened == ["cmd-id"]
+    assert a._macro_target("prothomalo.com", []) == ("prothomalo.com", "open_url", "https://prothomalo.com")
+    assert a._macro_target("chrome", [])[2] == "chrome-id" and a._macro_target("zzzz", []) is None
+
+
+def test_extension_can_start_dictation_and_switch_language(running_app, monkeypatch):
+    a = running_app[0] if isinstance(running_app, tuple) else running_app
+    hits = []
+    monkeypatch.setattr(a, "toggle_recording", lambda: hits.append("toggle"))
+    monkeypatch.setattr(a, "_post", lambda fn: fn())
+    assert a._bridge_control("start", "") and hits == ["toggle"]
+    assert a._bridge_control("stop", "") and hits == ["toggle"]  # already stopped
+    assert not a._bridge_control("language", "zz")
