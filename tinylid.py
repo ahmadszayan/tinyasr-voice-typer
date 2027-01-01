@@ -19,6 +19,45 @@ from models_catalog import PACK_BY_CODE
 
 TINYLID_FILENAME = "tinylid.bin"
 
+_DETECTOR_CACHE: dict[str, object] = {}
+
+
+def _detect_native(wav_path: Path, lid_path: Path, models_dir: Path, allowed: list[str]) -> Optional[str]:
+    """Detect which of `allowed` is spoken with the bundled in-process engine.
+
+    The engine only answers with a language its own recognizer has, and raises
+    ValueError when the detected language belongs to another pack, so each
+    installed pack is asked in turn.
+    """
+    from tinyasr import NativeDetector, _audio
+
+    from asr_engine import get_native_model, resolve_model_paths
+    from models_catalog import get_pack, is_pack_installed
+
+    codes = [c for c in allowed if is_pack_installed(c, models_dir)]
+    if len(codes) < 2:
+        return None
+    _, vad_path = resolve_model_paths(codes[0], models_dir, prefer_uncompressed=True)
+    detector = _DETECTOR_CACHE.get(str(lid_path))
+    if detector is None:
+        detector = NativeDetector(lid_path.read_bytes(), Path(vad_path).read_bytes(), 1)
+        _DETECTOR_CACHE[str(lid_path)] = detector
+
+    by_pack: dict[str, list[str]] = {}
+    for c in codes:
+        by_pack.setdefault(get_pack(c).tzf_name, []).append(c)
+    groups = list(by_pack.values())
+    for i, group in enumerate(groups):
+        if i == len(groups) - 1 and len(group) == 1 and len(groups) > 1:
+            return group[0]  # every other pack was ruled out
+        model = get_native_model(group[0], models_dir)
+        try:
+            pieces = model._native.transcribe(_audio.chunks(wav_path), codes, detector)
+        except ValueError:
+            continue
+        return pieces[0][0] if pieces else None
+    return None
+
 
 class TinyLIDDetector:
     """Identifies spoken language from 16 kHz mono PCM16 audio using TinyLID."""
@@ -66,6 +105,14 @@ class TinyLIDDetector:
         allowed = [c for c in (allowed_languages or []) if c in PACK_BY_CODE]
         if not self.is_available():
             return fallback_language, 0.0
+
+        # 0. In-process engine (the one bundled in the released app)
+        try:
+            found = _detect_native(Path(wav_path), self.model_path, self.models_dir, allowed)
+            if found in allowed:
+                return found, 1.0
+        except Exception:
+            pass
 
         # 1. Try native Rust helper (--lid mode) if available
         rust_bin = find_rust_helper()

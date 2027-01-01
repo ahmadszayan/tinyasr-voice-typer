@@ -1,5 +1,5 @@
 # Native pre-built Rust TinyASR wheel (Windows, Linux, macOS — zero compiler needed)
-tinyasr>=0.3.0
+tinyasr>=0.3.0,<0.4
 
 # Core Audio & Offline Model Runtime
 sounddevice>=0.4.6

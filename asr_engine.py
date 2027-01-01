@@ -306,6 +306,31 @@ class WarmTinyASRDaemon:
 
 
 _NATIVE_MODEL_CACHE: dict[tuple[str, str], object] = {}
+_NATIVE_MODEL_LOCK = threading.Lock()
+
+# The native engine accepts at most five minutes of audio per live stream, so long
+# dictations and meetings are rolled over to a fresh stream shortly before that.
+NATIVE_STREAM_MAX_BYTES = 285 * 16000 * 2
+
+
+def get_native_model(lang_code: str, models_dir: Path) -> object:
+    """Return the in-process TinyASR model for `lang_code`, loading it once."""
+    import tinyasr
+
+    model_path, vad_path = resolve_model_paths(lang_code, models_dir, prefer_uncompressed=True)
+    key = (str(model_path), str(vad_path))
+    with _NATIVE_MODEL_LOCK:
+        model = _NATIVE_MODEL_CACHE.get(key)
+        if model is None:
+            model = tinyasr.Model(model_path, vad=vad_path, offline=True)
+            _NATIVE_MODEL_CACHE[key] = model
+    return model
+
+
+def unload_native_models() -> None:
+    """Drop warm in-process models to free RAM; they reload on next use."""
+    with _NATIVE_MODEL_LOCK:
+        _NATIVE_MODEL_CACHE.clear()
 
 
 class TinyASRStreamSession:
@@ -340,15 +365,7 @@ class TinyASRStreamSession:
         self._committed_any = False
 
     def _start_native_inprocess(self) -> None:
-        import tinyasr
-
-        model_path, vad_path = resolve_model_paths(self.lang.code, self.models_dir, prefer_uncompressed=True)
-        cache_key = (str(model_path), str(vad_path))
-        model = _NATIVE_MODEL_CACHE.get(cache_key)
-        if model is None:
-            model = tinyasr.Model(model_path, vad=vad_path, offline=True)
-            _NATIVE_MODEL_CACHE[cache_key] = model
-
+        model = get_native_model(self.lang.code, self.models_dir)
         stream = model.stream(language=self.lang.code)
         self._native_stream = stream
         self._running = True
@@ -361,16 +378,26 @@ class TinyASRStreamSession:
         def _worker() -> None:
             import tinyasr as _ta
 
+            nonlocal stream
+            stream_bytes = 0
+
+            def _event_text(ev, *fields: str) -> str:
+                # Events carry Word tuples (Partial: open + tail, Commit: words), not a text field.
+                words = [w for f in fields for w in (getattr(ev, f, None) or ())]
+                if words:
+                    return "".join(w.text if (w.join or i == 0) else f" {w.text}" for i, w in enumerate(words)).strip()
+                return str(getattr(ev, "text", "") or "").strip()
+
             def _emit_events(events) -> None:
                 if self._suppress_output:
                     return
                 for ev in events:
                     if isinstance(ev, _ta.Partial):
-                        txt = getattr(ev, "text", "") or ""
+                        txt = _event_text(ev, "open", "tail")
                         if txt and self.on_partial:
                             self.on_partial(txt)
                     elif isinstance(ev, _ta.Commit):
-                        txt = getattr(ev, "text", "") or ""
+                        txt = _event_text(ev, "words")
                         if txt and self.on_commit:
                             self._committed_any = True
                             self.on_commit(txt)
@@ -380,6 +407,13 @@ class TinyASRStreamSession:
                     chunk = self._audio_queue.get()
                     if chunk is None:
                         break
+                    if stream_bytes + len(chunk) > NATIVE_STREAM_MAX_BYTES:
+                        _emit_events(stream.finish())
+                        stream.close()
+                        stream = model.stream(language=self.lang.code)
+                        self._native_stream = stream
+                        stream_bytes = 0
+                    stream_bytes += len(chunk)
                     _emit_events(stream.push(chunk))
                 if not self._suppress_output:
                     _emit_events(stream.finish())
@@ -450,10 +484,16 @@ class TinyASRStreamSession:
         self._stopped_by_user = True
         self._suppress_output = not flush
         proc = self._proc
-        try:
-            self._audio_queue.put_nowait(None)
-        except Exception:
-            pass
+        # The stop marker must always get in, or the worker would wait forever.
+        while True:
+            try:
+                self._audio_queue.put_nowait(None)
+                break
+            except queue.Full:
+                try:
+                    self._audio_queue.get_nowait()
+                except queue.Empty:
+                    pass
         if proc is not None and not flush:
             try:
                 proc.terminate()

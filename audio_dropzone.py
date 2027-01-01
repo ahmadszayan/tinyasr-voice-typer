@@ -10,15 +10,16 @@ from __future__ import annotations
 import shutil
 import subprocess
 import tempfile
+import threading
 import wave
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
-from asr_engine import TinyASRStreamSession
+from asr_engine import TinyASRStreamSession, get_native_model, has_native_tinyasr_pkg
 from memory_store import MemoryStore
 from text_pipeline import process_dictated_text
-from subtitles import export_subtitles as _write_subs, text_to_timed_cues
+from subtitles import SubtitleCue, export_subtitles as _write_subs, text_to_timed_cues
 from tinylid import TinyLIDDetector
 
 SUPPORTED_AUDIO_EXTENSIONS = {".wav", ".mp3", ".ogg", ".opus", ".m4a", ".flac", ".webm"}
@@ -31,10 +32,31 @@ class FileTranscriptionResult:
     duration_seconds: float
     raw_text: str
     final_text: str
+    cues: list[SubtitleCue] = field(default_factory=list)
 
     def export_subtitles(self, out_path: Path, fmt: str = "srt") -> Path:
-        cues = text_to_timed_cues(self.final_text, self.duration_seconds)
+        cues = self.cues or text_to_timed_cues(self.final_text, self.duration_seconds)
         return _write_subs(cues, out_path, fmt=fmt)
+
+
+def _words_to_cues(words: Sequence, max_chars: int = 80, max_gap_s: float = 0.8, max_len_s: float = 6.0) -> list[SubtitleCue]:
+    """Group recognized words into subtitle cues using their real timestamps."""
+    cues: list[SubtitleCue] = []
+    text, start, end = "", 0.0, 0.0
+    for w in words:
+        piece = w.text if (w.join or not text) else f" {w.text}"
+        too_long = len(text) + len(piece) > max_chars or w.end - start > max_len_s
+        sentence_end = text.endswith((".", "?", "!", "।", "…"))
+        if text and not w.join and (too_long or sentence_end or w.start - end > max_gap_s):
+            cues.append(SubtitleCue(start_s=start, end_s=max(end, start + 0.3), text=text))
+            text, piece = "", w.text
+        if not text:
+            start = w.start
+        text += piece
+        end = w.end
+    if text:
+        cues.append(SubtitleCue(start_s=start, end_s=max(end, start + 0.3), text=text))
+    return cues
 
 
 def is_supported_audio_file(path: Path) -> bool:
@@ -110,6 +132,31 @@ def convert_to_pcm16_wav(src: Path, dst_wav: Path, target_sr: int = 16000) -> fl
         ) from exc
 
 
+def _transcribe_with_cli(wav_path: Path, lang: str, models_dir: Path, duration_s: float) -> str:
+    """Fallback for installs without the in-process engine: run `tinyasr transcribe`-style streaming."""
+    with wave.open(str(wav_path), "rb") as wf:
+        pcm = wf.readframes(wf.getnframes())
+    collected: list[str] = []
+    errors: list[str] = []
+    finished = threading.Event()
+    session = TinyASRStreamSession(
+        language=lang, models_dir=models_dir,
+        on_commit=collected.append, on_error=errors.append,
+    )
+    session.start()
+    proc = session._proc
+    chunk = 16000 * 2 // 5
+    for off in range(0, len(pcm), chunk):
+        session._audio_queue.put(pcm[off : off + chunk], timeout=60)
+    session._audio_queue.put(None, timeout=60)
+    if proc is not None:
+        proc.wait(timeout=max(60.0, duration_s * 2))
+        finished.wait(0.3)
+    if errors and not collected:
+        raise RuntimeError(errors[-1])
+    return " ".join(t.strip() for t in collected if t.strip()).strip()
+
+
 def transcribe_audio_file(
     audio_path: Path,
     models_dir: Path,
@@ -145,26 +192,13 @@ def transcribe_audio_file(
         if progress_cb:
             progress_cb(f"Transcribing ({chosen_lang.upper()}, {duration:.1f}s)...")
 
-        with wave.open(str(wav_path), "rb") as wf:
-            pcm_bytes = wf.readframes(wf.getnframes())
-
-        collected: list[str] = []
-        session = TinyASRStreamSession(
-            language=chosen_lang,
-            models_dir=models_dir,
-            on_partial=lambda _t: None,
-            on_commit=lambda text: collected.append(text),
-            on_error=lambda _err: None,
-        )
-        session.start()
-        try:
-            chunk_bytes = 16000 * 2 // 5  # 200 ms chunks
-            for offset in range(0, len(pcm_bytes), chunk_bytes):
-                session.feed_pcm16(pcm_bytes[offset : offset + chunk_bytes])
-        finally:
-            session.stop(flush=True)
-
-        raw_text = " ".join(t.strip() for t in collected if t.strip()).strip()
+        cues: list[SubtitleCue] = []
+        if has_native_tinyasr_pkg():
+            result = get_native_model(chosen_lang, models_dir).transcribe(wav_path, language=chosen_lang)
+            raw_text = result.text.strip()
+            cues = _words_to_cues(result.words)
+        else:
+            raw_text = _transcribe_with_cli(wav_path, chosen_lang, models_dir, duration)
         final_text = raw_text
         if final_text and memory is not None:
             final_text = memory.apply(final_text, lang_code=chosen_lang)
@@ -184,4 +218,5 @@ def transcribe_audio_file(
             duration_seconds=round(duration, 2),
             raw_text=raw_text,
             final_text=final_text,
+            cues=cues,
         )

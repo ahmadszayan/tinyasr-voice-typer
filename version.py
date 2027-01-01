@@ -4,5 +4,5 @@ Update `GITHUB_REPO` to your GitHub `username/repo` before publishing your first
 so 1-Click Auto-Updates and opt-in Community Contributions point to your repository.
 """
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 GITHUB_REPO = "ahmadszayan/tinyasr-voice-typer"
