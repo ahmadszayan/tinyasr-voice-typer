@@ -1,0 +1,272 @@
+"""Regression tests for dictation, file transcription, shortcuts and the Settings window."""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+import types
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import app as app_mod
+import asr_engine as ae
+import audio_dropzone as dz
+import settings_ui
+import ui_kit
+
+
+def _word(text, start=0.0, end=0.5, join=False):
+    return types.SimpleNamespace(text=text, start=start, end=end, join=join)
+
+
+def _fake_tinyasr(monkeypatch, pushes):
+    """Stand-in with the same event shapes as tinyasr 0.3: words, no `.text`."""
+    class Partial:
+        def __init__(self, open_, tail):
+            self.open, self.tail = open_, tail
+
+    class Commit:
+        def __init__(self, words):
+            self.words = words
+
+    class Stream:
+        def push(self, pcm):
+            pushes.append(len(pcm))
+            return (Partial((_word("Hello"),), (_word("wor"),)),)
+
+        def finish(self):
+            return (Commit((_word("Hello"), _word("world"), _word(".", join=True))),)
+
+        def close(self):
+            pass
+
+    model = types.SimpleNamespace(stream=lambda language=None: Stream())
+    monkeypatch.setitem(sys.modules, "tinyasr", types.SimpleNamespace(Partial=Partial, Commit=Commit))
+    monkeypatch.setattr(ae, "has_native_tinyasr_pkg", lambda: True)
+    monkeypatch.setattr(ae, "get_native_model", lambda code, models_dir: model)
+
+
+def _run_session(chunks):
+    partials, commits, errors = [], [], []
+    s = ae.TinyASRStreamSession("en", Path("."), on_partial=partials.append, on_commit=commits.append, on_error=errors.append)
+    s._audio_queue.maxsize = 0
+    s.start()
+    for c in chunks:
+        s.push_pcm16(c)
+    s.stop(flush=True)
+    for _ in range(300):
+        if s._native_stream is None:
+            break
+        time.sleep(0.01)
+    return partials, commits, errors
+
+
+def test_native_events_become_text(monkeypatch):
+    """The engine sends words, not a text field; reading `.text` typed nothing at all."""
+    _fake_tinyasr(monkeypatch, [])
+    partials, commits, errors = _run_session([b"\0" * 3200])
+    assert partials == ["Hello wor"]
+    assert commits == ["Hello world."]
+    assert not errors
+
+
+def test_long_dictation_rolls_over_before_engine_limit(monkeypatch):
+    _fake_tinyasr(monkeypatch, [])
+    monkeypatch.setattr(ae, "NATIVE_STREAM_MAX_BYTES", 6400)
+    _, commits, _ = _run_session([b"\0" * 3200] * 5)
+    assert commits == ["Hello world."] * 3
+
+
+def test_stop_marker_survives_a_full_queue():
+    s = ae.TinyASRStreamSession("en", Path("."))
+    s._running = True
+    while not s._audio_queue.full():
+        s._audio_queue.put_nowait(b"x")
+    s.stop(flush=True)
+    items = []
+    while not s._audio_queue.empty():
+        items.append(s._audio_queue.get_nowait())
+    assert items[-1] is None
+
+
+def test_file_transcription_and_timed_subtitles(monkeypatch, tmp_path):
+    import wave
+
+    wav = tmp_path / "note.wav"
+    with wave.open(str(wav), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(b"\0\0" * 16000 * 3)
+    words = (_word("Good", 0.5, 0.8), _word("morning", 0.8, 1.2), _word(".", 1.2, 1.3, True), _word("Hello", 2.4, 2.8))
+    model = types.SimpleNamespace(transcribe=lambda p, language=None: types.SimpleNamespace(text="Good morning. Hello", words=words))
+    monkeypatch.setattr(dz, "has_native_tinyasr_pkg", lambda: True)
+    monkeypatch.setattr(dz, "get_native_model", lambda code, d: model)
+    res = dz.transcribe_audio_file(wav, tmp_path, language="en")
+    assert res.final_text.startswith("Good morning.")
+    srt = res.export_subtitles(tmp_path / "o.srt").read_text(encoding="utf-8")
+    assert "00:00:00,500 --> 00:00:01,300\nGood morning." in srt
+    assert "00:00:02,400" in srt
+
+
+def test_numlock_is_not_recorded_as_alt(monkeypatch):
+    monkeypatch.setattr(app_mod, "IS_WINDOWS", True)
+    assert app_mod.format_tk_key_event("k", 0x0004 | 0x0008) == "Ctrl+K"
+    assert app_mod.format_tk_key_event("v", 0x20000 | 0x0008) == "Alt+V"
+
+
+def test_x11_shortcuts_register_and_rebind(monkeypatch):
+    made = []
+
+    class Hot:
+        def __init__(self, mapping):
+            self.mapping, self.stopped = mapping, False
+            made.append(self)
+
+        def start(self):
+            pass
+
+        def stop(self):
+            self.stopped = True
+
+    kb = types.SimpleNamespace(GlobalHotKeys=Hot)
+    monkeypatch.setitem(sys.modules, "pynput", types.SimpleNamespace(keyboard=kb))
+    monkeypatch.setitem(sys.modules, "pynput.keyboard", kb)
+    monkeypatch.setattr(app_mod, "IS_WINDOWS", False)
+    hits = []
+    lis = app_mod.Win32HotkeyListener("Alt+V", "Alt+L", lambda vk: hits.append("d"), lambda: hits.append("s"))
+    lis.start()
+    made[0].mapping["<alt>+v"]()
+    made[0].mapping["<alt>+l"]()
+    assert hits == ["d", "s"]
+    lis.update_hotkeys("Ctrl+Shift+Space", "Alt+L")
+    assert made[0].stopped and "<ctrl>+<shift>+<space>" in made[1].mapping
+
+
+@pytest.mark.parametrize("name", list(app_mod.THEMES))
+def test_theme_text_is_readable(name):
+    t = app_mod.THEMES[name]
+    for bg in ("win_bg", "card_bg", "sidebar_bg", "pill_bot"):
+        assert ui_kit.contrast(t["fg"], t[bg]) >= 7
+        assert ui_kit.contrast(t["fg_muted"], t[bg]) >= 4.5, bg
+    assert ui_kit.contrast(t["accent_fg"], t["accent"]) >= 4.5
+    assert ui_kit.contrast(t["accent"], t["card_bg"]) >= 1.8  # a switched-on control stands out
+
+
+def test_manifest_hashes_are_well_formed():
+    import re
+
+    scoop = json.loads((ROOT / "bucket" / "tinyasr-voice-typer.json").read_text(encoding="utf-8"))
+    assert re.fullmatch(r"[0-9a-f]{64}", scoop["architecture"]["64bit"]["hash"])
+    assert f"/v{scoop['version']}/" in scoop["architecture"]["64bit"]["url"]
+    assert scoop["extract_dir"] == "TinyASR_Voice_Typer" and scoop["persist"] == "PortableData"
+
+
+def test_update_manifests_script(tmp_path):
+    import shutil
+    import subprocess
+
+    for d in ("bucket", "packaging/winget"):
+        shutil.copytree(ROOT / d, tmp_path / d)
+    rel = tmp_path / "rel"
+    rel.mkdir()
+    (rel / "TinyASR_Voice_Typer_Windows_Portable.zip").write_bytes(b"zip")
+    (rel / "TinyASR_Voice_Typer_Setup.exe").write_bytes(b"exe")
+    subprocess.run([sys.executable, str(ROOT / "scripts" / "update_manifests.py"), "9.8.7", str(rel), str(tmp_path)], check=True)
+    import hashlib
+
+    scoop = json.loads((tmp_path / "bucket" / "tinyasr-voice-typer.json").read_text(encoding="utf-8"))
+    assert scoop["version"] == "9.8.7" and scoop["architecture"]["64bit"]["hash"] == hashlib.sha256(b"zip").hexdigest()
+    inst = (tmp_path / "packaging" / "winget" / "AhmadSZayan.TinyASRVoiceTyper.installer.yaml").read_text(encoding="utf-8")
+    assert "PackageVersion: 9.8.7" in inst and hashlib.sha256(b"exe").hexdigest().upper() in inst
+
+
+@pytest.fixture()
+def running_app(monkeypatch, tmp_path):
+    tk = pytest.importorskip("tkinter")
+    try:
+        probe = tk.Tk()
+        probe.destroy()
+    except tk.TclError:
+        pytest.skip("no display")
+    cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+    cfg.update(tour_completed=True, auto_check_updates=False, local_bridge_enabled=False)
+    (tmp_path / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    monkeypatch.setattr(app_mod, "BASE_DIR", tmp_path)
+    monkeypatch.setattr(app_mod.TinyASRCapsuleApp, "_start_tray", lambda self: None)
+    monkeypatch.setattr(app_mod.Win32HotkeyListener, "start", lambda self: None)
+    monkeypatch.setattr(app_mod.Win32HotkeyListener, "update_hotkeys", lambda self, a, b: None)
+    monkeypatch.setattr(app_mod, "list_input_microphones", lambda: [])
+    a = app_mod.TinyASRCapsuleApp()
+    errors = []
+    a.root.report_callback_exception = lambda *e: errors.append(e)
+    yield a
+    a.quit_app()
+    assert not errors
+
+
+def _walk(w):
+    for c in w.winfo_children():
+        yield c
+        yield from _walk(c)
+
+
+@pytest.mark.parametrize("lang", ["en", "bn"])
+def test_every_page_opens_and_nothing_is_cut_off(running_app, lang):
+    a = running_app
+    a.cfg["ui_language"] = lang
+    a.open_settings()
+    a.settings_win.geometry(f"{a.kit.s(860)}x{a.kit.s(540)}")
+    for sec in settings_ui.SECTIONS:
+        for sub in sec[3] or ((None, "", ""),):
+            a._go(sec[0], sub[0])
+            for _ in range(6):
+                a.root.update()
+                time.sleep(0.02)
+            right = a._page.winfo_rootx() + a._page.winfo_width()
+            for w in _walk(a._page):
+                if w.winfo_ismapped() and (hasattr(w, "button") or hasattr(w, "flip") or hasattr(w, "choose")):
+                    assert w.winfo_width() >= w.winfo_reqwidth() - 1, (sec[0], sub[0])
+                    assert w.winfo_rootx() + w.winfo_width() <= right, (sec[0], sub[0])
+
+
+def test_switch_saves_without_redrawing_the_page(running_app, tmp_path):
+    a = running_app
+    a.open_settings("voice")
+    a.root.update()
+    page = a._page
+    sw = [w for w in _walk(page) if hasattr(w, "flip")]
+    before = dict(a.cfg)
+    sw[0].flip()
+    a.root.update()
+    assert a._page is page
+    saved = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert sum(saved[k] != before[k] for k in before) == 1
+
+
+def test_capsule_shapes_resize_the_window(running_app):
+    a = running_app
+    sizes = {}
+    for shape in ("mini_dot", "compact", "normal", "large"):
+        a._set_capsule_shape(shape)
+        a.root.update()
+        sizes[shape] = a.CAPSULE_W
+        assert "mic" in a._hitboxes
+    assert sizes["mini_dot"] < sizes["compact"] < sizes["normal"] < sizes["large"]
+
+
+def test_spreadsheet_and_terminal_commands_are_connected(running_app, monkeypatch):
+    a = running_app
+    typed, keys = [], []
+    monkeypatch.setattr(a.typer, "type_text", lambda t, auto_space=None: typed.append(t))
+    real = app_mod.execute_spreadsheet_actions
+    monkeypatch.setattr(app_mod, "execute_spreadsheet_actions", lambda acts, type_fn: real(acts, type_fn, keys.append))
+    a.cfg.update(spreadsheet_entry_mode=True, cli_voice_commands=True)
+    a._handle_committed_text("apples next cell twelve next row", "en")
+    a._handle_committed_text("git status", "en")
+    assert keys == ["tab", "enter"] and typed[0] == "apples" and typed[-1] == "git status"
