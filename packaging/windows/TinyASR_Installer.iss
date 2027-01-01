@@ -2,7 +2,7 @@
 ; Produces TinyASR_Voice_Typer_Setup.exe (No Admin Required — Per-User Install)
 
 #define MyAppName "TinyASR Voice Typer"
-#define MyAppVersion "1.3.0"
+#define MyAppVersion "1.3.1"
 #define MyAppPublisher "TinyASR Voice Typer Contributors"
 #define MyAppURL "https://github.com/ahmadszayan/tinyasr-voice-typer"
 #define MyAppExeName "TinyASR_Voice_Typer.exe"
