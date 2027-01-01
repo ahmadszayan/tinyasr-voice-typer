@@ -465,10 +465,10 @@ class WindowsTyper:
         self.on_uipi_warning = on_uipi_warning
         self._lock = threading.Lock()
 
-    def format_text(self, text: str) -> str:
+    def format_text(self, text: str, auto_space: Optional[bool] = None) -> str:
         if not text:
             return ""
-        if self.auto_space and not text.endswith((" ", "\n")):
+        if (self.auto_space if auto_space is None else auto_space) and not text.endswith((" ", "\n")):
             return text + " "
         return text
 
@@ -477,16 +477,6 @@ class WindowsTyper:
             return _linux_copy_clipboard(text)
         if IS_MACOS:
             return _macos_copy_clipboard(text)
-        if IS_MACOS:
-            with self._lock:
-                prev = _macos_read_clipboard()
-                if _macos_copy_clipboard(payload) and _macos_send_cmd_key("v"):
-                    time.sleep(min(0.20, self.paste_wait_s))
-                    if prev is not None:
-                        _macos_copy_clipboard(prev)
-                    return True
-                return _macos_copy_clipboard(payload)
-
         if not IS_WINDOWS:
             return True
         try:
@@ -516,8 +506,8 @@ class WindowsTyper:
             except Exception:
                 return False
 
-    def type_text(self, text: str) -> bool:
-        payload = self.format_text(text)
+    def type_text(self, text: str, auto_space: Optional[bool] = None) -> bool:
+        payload = self.format_text(text, auto_space)
         if not payload:
             return False
 
@@ -531,6 +521,15 @@ class WindowsTyper:
                             _linux_copy_clipboard(prev)
                         return True
                 return _linux_send_unicode(payload) or _linux_copy_clipboard(payload)
+        if IS_MACOS:
+            with self._lock:
+                prev = _macos_read_clipboard()
+                if _macos_copy_clipboard(payload) and _macos_send_cmd_key("v"):
+                    time.sleep(min(0.20, self.paste_wait_s))
+                    if prev is not None:
+                        _macos_copy_clipboard(prev)
+                    return True
+                return _macos_copy_clipboard(payload)
 
         if not IS_WINDOWS:
             return True

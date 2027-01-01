@@ -23,31 +23,37 @@ import queue
 import sys
 import threading
 import time
-from collections import deque
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 import numpy as np
 from PIL import Image, ImageDraw
 
-from asr_engine import DualLanguageOrchestrator, TinyASRStreamSession, WarmTinyASRDaemon, detect_backend
-from download_models import ensure_pack_downloaded
+if sys.platform != "win32":
+    try:  # Pillow loads this from C, so PyInstaller misses it unless it is named here.
+        import PIL._tkinter_finder  # noqa: F401
+    except ImportError:
+        pass
+
+from asr_engine import (
+    DualLanguageOrchestrator,
+    TinyASRStreamSession,
+    WarmTinyASRDaemon,
+    detect_backend,
+    get_native_model,
+    unload_native_models,
+)
+from settings_ui import SettingsUI
+from ui_kit import mix
 from models_catalog import (
-    LANGUAGE_CATALOG,
     PACK_BY_CODE,
-    delete_pack_files,
     get_pack,
     is_pack_installed,
-    search_packs,
 )
-from startup_win import is_startup_enabled, set_startup_enabled
+from startup_win import is_startup_enabled
 from local_trainer import LocalTrainer
 from memory_store import MemoryStore
 from text_pipeline import process_dictated_text
-from updater import apply_windows_update_and_restart, check_for_updates, download_and_stage_update
-from audio_dropzone import SUPPORTED_AUDIO_EXTENSIONS, transcribe_audio_file
-from download_models import ensure_tinylid_downloaded, is_tinylid_installed
 from system_integration import (
     AudioDucker,
     SingleInstanceGuard,
@@ -56,9 +62,6 @@ from system_integration import (
     get_system_monitors,
 )
 from audio_dsp import BalancedNoiseFilter, PreRollBuffer
-from backup_restore import create_backup, restore_backup
-from diagnostics import build_diagnostics_report
-from download_models import ensure_tinypar_downloaded, is_tinypar_installed
 from meeting_captions import MeetingCaptionSession, find_system_loopback_device
 from portable_mode import ensure_portable_layout, resolve_runtime_paths
 from stats_store import StatsStore
@@ -66,26 +69,16 @@ from voice_macros import VoiceMacroEngine
 from clipboard_ring import ClipboardRingStore
 from hands_free import HandsFreeController
 from theme_sync import resolve_synced_theme
-from meeting_summary import summarize_transcript
-from mic_calibration import run_live_mic_calibration
-from quick_tour import get_tour_steps
-from dictation_enhancers import RollingDictationBuffer, format_selected_text_offline
 from productivity_hub import (
     ChainedWorkflowEngine,
     DailyScratchpad,
     DictationHistoryStore,
-    export_community_pack,
-    import_community_pack,
     resolve_profile_for_app,
 )
-from media_pro import AudioTimestampPlayer, DualSpeakerCaptionLog, batch_transcribe_folder
 from spreadsheet_mode import execute_spreadsheet_actions, has_spreadsheet_commands, parse_spreadsheet_utterance
-from workspace_profiles import WorkspaceProfileManager
 from voice_accessibility import (
-    MicMuteController,
     execute_cursor_edit,
     match_cursor_edit_command,
-    read_back_text,
 )
 from developer_integrations import (
     LocalBridgeServer,
@@ -97,15 +90,12 @@ from developer_integrations import (
 from quality_and_multilang import (
     AudioDeviceWatchdog,
     AudioHealthMonitor,
-    get_lexicon_pack,
 )
 from privacy_and_polish import (
     CapsuleDisplayConfig,
     IncognitoController,
     ModelIdleUnloader,
-    create_encrypted_backup,
     play_custom_cue,
-    restore_encrypted_backup,
 )
 from tinylid import TinyLIDDetector
 from version import APP_VERSION, GITHUB_REPO
@@ -291,7 +281,7 @@ STRINGS: dict[str, dict[str, str]] = {
         "sec_appearance": "ইন্টারফেস ও থিম",
         "lbl_ui_lang": "অ্যাপের ভাষা",
         "lbl_theme": "থিম",
-        "theme_dark": "অবসিডিয়ান",
+        "theme_dark": "গ্রাফাইট",
         "theme_light": "পোরসেলিন",
         "sec_system": "উইন্ডোজ ইন্টিগ্রেশন",
         "lbl_startup": "উইন্ডোজ স্টার্টআপে চালু করুন",
@@ -368,8 +358,8 @@ THEMES: dict[str, dict[str, str]] = {
         "pill_spec": "#434A59",
         "fg": "#F1F3F6",
         "fg_muted": "#A0A7B4",
-        "fg_subtle": "#6E7584",
-        "accent": "#4E7AD1",
+        "fg_subtle": "#7F8796",
+        "accent": "#4A73C4",
         "accent_fg": "#FFFFFF",
         "accent_soft": "#252B38",
         "rec_ring": "#D96B52",
@@ -394,10 +384,10 @@ THEMES: dict[str, dict[str, str]] = {
         "pill_spec": "#FFFFFF",
         "fg": "#1F1E1C",
         "fg_muted": "#625E57",
-        "fg_subtle": "#9A948A",
+        "fg_subtle": "#857F75",
         "accent": "#2B2A27",
         "accent_fg": "#FFFFFF",
-        "accent_soft": "#ECE8DF",
+        "accent_soft": "#DFD9CC",
         "rec_ring": "#C85A43",
         "seg_bg": "#EAE5DC",
         "win_bg": "#F5F3EE",
@@ -420,7 +410,7 @@ THEMES: dict[str, dict[str, str]] = {
         "pill_spec": "#435365",
         "fg": "#E6EDF5",
         "fg_muted": "#95A5B8",
-        "fg_subtle": "#617285",
+        "fg_subtle": "#778A9E",
         "accent": "#4F6B88",
         "accent_fg": "#F5F8FC",
         "accent_soft": "#24303D",
@@ -445,15 +435,15 @@ THEMES: dict[str, dict[str, str]] = {
         "pill_border_rec": "#BA5B45",
         "pill_spec": "#FFFFFF",
         "fg": "#2B2620",
-        "fg_muted": "#6E655A",
-        "fg_subtle": "#9C9285",
+        "fg_muted": "#5F574D",
+        "fg_subtle": "#857B6E",
         "accent": "#7A624E",
         "accent_fg": "#FFFFFF",
-        "accent_soft": "#E4DCCE",
+        "accent_soft": "#D3C8B5",
         "rec_ring": "#BA5B45",
         "seg_bg": "#E4DCCD",
         "win_bg": "#ECE6DA",
-        "sidebar_bg": "#E5DEC9",
+        "sidebar_bg": "#E4DCCD",
         "card_bg": "#F6F2E9",
         "card_border": "#D9D0C0",
         "input_bg": "#EFEAE0",
@@ -472,9 +462,9 @@ THEMES: dict[str, dict[str, str]] = {
         "pill_spec": "#30343D",
         "fg": "#F0F1F4",
         "fg_muted": "#8B909B",
-        "fg_subtle": "#575B64",
-        "accent": "#2E333D",
-        "accent_fg": "#F5F6F8",
+        "fg_subtle": "#737882",
+        "accent": "#D5D8DF",
+        "accent_fg": "#121418",
         "accent_soft": "#191C22",
         "rec_ring": "#D46A55",
         "seg_bg": "#15171C",
@@ -490,6 +480,10 @@ THEMES: dict[str, dict[str, str]] = {
     },
 }
 
+
+for _theme in THEMES.values():
+    _theme.setdefault("switch_on", _theme["accent"])
+    _theme.setdefault("switch_knob", _theme["accent_fg"])
 
 # ─────────────────────────────────────────────────────────────────────────────
 # High-DPI & Multi-Monitor Edge Snap Helpers (Cross-Platform Testable)
@@ -660,6 +654,65 @@ def render_capsule_pil(
     return img.resize((width, height), Image.Resampling.LANCZOS)
 
 
+def render_capsule_shell(
+    w: int, h: int, p: dict[str, str], box: dict[str, tuple[float, float, float]],
+    lang_box: Optional[tuple[float, float, float, float]], recording: bool, hover: Optional[str], u: float,
+) -> Image.Image:
+    """Draw the capsule and all its icons at 4x, so edges stay smooth at every display scale."""
+    S = 4
+    img = render_capsule_pil(w * S, h * S, p["pill_top"], p["pill_bot"],
+                             p["pill_border_rec"] if recording else p["pill_border"], p["pill_spec"], scale=1)
+    d = ImageDraw.Draw(img)
+    lw = lambda v: max(1, round(v * u * S))
+    hi = mix(p["seg_bg"], p["fg"], 0.14)
+
+    def disc(x: float, y: float, r: float, **kw: Any) -> None:
+        d.ellipse([(x - r) * S, (y - r) * S, (x + r) * S, (y + r) * S], **kw)
+
+    def line(pts: list[tuple[float, float]], color: str, width: float) -> None:
+        d.line([(x * S, y * S) for x, y in pts], fill=color, width=lw(width))
+        for x, y in (pts[0], pts[-1]):
+            disc(x, y, width * u / 2, fill=color)
+
+    x, y, r = box["mic"]
+    if "settings" in box:
+        for gx in (16, 21):
+            for gy in (-6, 0, 6):
+                disc(gx * u, h / 2 + gy * u, 1.1 * u, fill=p["fg_subtle"])
+    fill = p["rec_ring"] if recording else (hi if hover == "mic" else p["seg_bg"])
+    if recording and hover == "mic":
+        fill = mix(fill, p["fg"], 0.15)
+    disc(x, y, r * 0.92, fill=fill, outline=fill if recording else p["pill_border"], width=lw(1))
+    fg = "#FFFFFF" if recording else p["fg"]
+    if recording:
+        q = 4.6 * u
+        d.rounded_rectangle([(x - q) * S, (y - q) * S, (x + q) * S, (y + q) * S], radius=1.6 * u * S, fill=fg)
+    else:
+        d.rounded_rectangle([(x - 3 * u) * S, (y - 8.5 * u) * S, (x + 3 * u) * S, (y + 2.5 * u) * S], radius=3 * u * S, fill=fg)
+        d.arc([(x - 6 * u) * S, (y - 6.5 * u) * S, (x + 6 * u) * S, (y + 5.5 * u) * S], 10, 170, fill=fg, width=lw(1.5))
+        line([(x, y + 5.5 * u), (x, y + 8.5 * u)], fg, 1.5)
+
+    if lang_box:
+        x0, y0, x1, y1 = (v * S for v in lang_box)
+        d.rounded_rectangle([x0, y0, x1, y1], radius=(y1 - y0) / 2, fill=hi if hover == "lang" else mix(p["seg_bg"], p["fg"], 0.07))
+    if "settings" in box:
+        x, y, r = box["settings"]
+        if hover == "settings":
+            disc(x, y, r, fill=hi)
+        col = p["fg"] if hover == "settings" else p["fg_muted"]
+        for dy, knob in ((-3.2, 2.2), (3.2, -2.2)):  # two sliders
+            line([(x - 6 * u, y + dy * u), (x + 6 * u, y + dy * u)], col, 1.4)
+            disc(x + knob * u, y + dy * u, 2.5 * u, fill=col)
+        x, y, r = box["close"]
+        if hover == "close":
+            disc(x, y, r, fill=hi)
+        col = p["fg"] if hover == "close" else p["fg_muted"]
+        q = 3.6 * u
+        line([(x - q, y - q), (x + q, y + q)], col, 1.5)
+        line([(x + q, y - q), (x - q, y + q)], col, 1.5)
+    return img.resize((w, h), Image.Resampling.LANCZOS)
+
+
 def render_tray_icon_pil(active: bool = False) -> Image.Image:
     size = 64
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
@@ -738,7 +791,8 @@ def format_tk_key_event(keysym: str, state: int) -> Optional[str]:
         mods.append("Ctrl")
     if state & 0x0001:
         mods.append("Shift")
-    if state & 0x20000 or state & 0x0008:
+    # On Windows 0x0008 is NumLock, so it may only mean Alt on X11.
+    if state & 0x20000 or (not IS_WINDOWS and state & 0x0008):
         mods.append("Alt")
     key_upper = keysym.upper()
     if key_upper == "SPACE":
@@ -764,12 +818,15 @@ def synthesize_chime(start: bool = True, sr: int = 16000) -> np.ndarray:
     return (0.11 * np.sin(phase) * env).astype(np.float32)
 
 
-def play_sound_cue(start: bool = True) -> None:
+def play_sound_cue(start: bool = True, volume: float = 0.35, custom_wav: str = "") -> None:
     def _worker() -> None:
         try:
             import sounddevice as sd
 
-            sd.play(synthesize_chime(start=start), samplerate=16000, blocking=False)
+            if custom_wav and play_custom_cue("start" if start else "stop", volume, custom_wav):
+                return
+            gain = max(0.0, min(1.0, volume)) / 0.35
+            sd.play(np.clip(synthesize_chime(start=start) * gain, -1, 1), samplerate=16000, blocking=False)
         except Exception:
             pass
 
@@ -838,7 +895,9 @@ class Win32HotkeyListener:
         switch_hk: str,
         on_dictate_down: Callable[[int], None],
         on_switch_lang: Callable[[], None],
+        on_conflict: Optional[Callable[[str], None]] = None,
     ) -> None:
+        self._on_conflict = on_conflict or (lambda hk: None)
         self._dictate_hk = dictate_hk
         self._switch_hk = switch_hk
         self._on_dictate_down = on_dictate_down
@@ -859,39 +918,21 @@ class Win32HotkeyListener:
 
 
     def _to_pynput_combo(self, hk: str) -> str:
+        names = {"ctrl": "<ctrl>", "control": "<ctrl>", "alt": "<alt>", "shift": "<shift>", "win": "<cmd>",
+                 "super": "<cmd>", "cmd": "<cmd>", "pageup": "<page_up>", "pagedown": "<page_down>"}
         parts = [p.strip().lower() for p in hk.split("+") if p.strip()]
-        mapped = []
-        for p in parts:
-            if p in ("ctrl", "control"):
-                mapped.append("<ctrl>")
-            elif p == "alt":
-                mapped.append("<alt>")
-            elif p == "shift":
-                mapped.append("<shift>")
-            elif p in ("win", "super", "cmd"):
-                mapped.append("<cmd>")
-            elif len(p) > 1 and p.startswith("f") and p[1:].isdigit():
-                mapped.append(f"<{p}>")
-            else:
-                mapped.append(p)
-        return "+".join(mapped)
+        return "+".join(names.get(p) or (p if len(p) == 1 else f"<{p}>") for p in parts)
 
     def _start_linux_hotkeys(self) -> None:
+        self._stop_linux_hotkeys()
         try:
             from pynput import keyboard  # type: ignore
 
-            if getattr(self, "_linux_listener", None):
-                try:
-                    self._linux_listener.stop()
-                except Exception:
-                    pass
-            mapping = {}
-            c1 = self._to_pynput_combo(self.dictate_hk)
-            c2 = self._to_pynput_combo(self.switch_hk)
-            if c1:
-                mapping[c1] = lambda: self.on_dictate_down(0)
-            if c2:
-                mapping[c2] = lambda: self.on_switch_lang()
+            mapping: dict[str, Callable[[], None]] = {}
+            if self._dictate_hk:
+                mapping[self._to_pynput_combo(self._dictate_hk)] = lambda: self._on_dictate_down(0)
+            if self._switch_hk:
+                mapping[self._to_pynput_combo(self._switch_hk)] = lambda: self._on_switch_lang()
             if mapping:
                 self._linux_listener = keyboard.GlobalHotKeys(mapping)
                 self._linux_listener.daemon = True
@@ -899,11 +940,22 @@ class Win32HotkeyListener:
         except Exception:
             self._linux_listener = None
 
+    def _stop_linux_hotkeys(self) -> None:
+        listener, self._linux_listener = getattr(self, "_linux_listener", None), None
+        if listener is not None:
+            try:
+                listener.stop()
+            except Exception:
+                pass
+
     def update_hotkeys(self, dictate_hk: str, switch_hk: str) -> None:
         with self._lock:
             self._dictate_hk = dictate_hk
             self._switch_hk = switch_hk
-        if IS_WINDOWS and self._tid:
+        if not IS_WINDOWS:
+            self._start_linux_hotkeys()
+            return
+        if self._tid:
             try:
                 ctypes.windll.user32.PostThreadMessageW(self._tid, self.WM_APP_REBIND, 0, 0)
             except Exception:
@@ -911,6 +963,7 @@ class Win32HotkeyListener:
 
     def stop(self) -> None:
         self._stop_flag = True
+        self._stop_linux_hotkeys()
         if IS_WINDOWS and self._tid:
             try:
                 ctypes.windll.user32.PostThreadMessageW(self._tid, self.WM_QUIT, 0, 0)
@@ -922,17 +975,18 @@ class Win32HotkeyListener:
         user32.UnregisterHotKey(None, self.ID_SWITCH)
         with self._lock:
             d_hk, s_hk = self._dictate_hk, self._switch_hk
-        try:
-            mods, vk = parse_hotkey(d_hk)
-            self._dictate_vk = vk
-            user32.RegisterHotKey(None, self.ID_DICTATE, mods, vk)
-        except Exception:
-            self._dictate_vk = 0
-        try:
-            mods, vk = parse_hotkey(s_hk)
-            user32.RegisterHotKey(None, self.ID_SWITCH, mods, vk)
-        except Exception:
-            pass
+        self._dictate_vk = 0
+        for hk_id, hk in ((self.ID_DICTATE, d_hk), (self.ID_SWITCH, s_hk)):
+            if not hk:
+                continue
+            try:
+                mods, vk = parse_hotkey(hk)
+            except ValueError:
+                continue
+            if hk_id == self.ID_DICTATE:
+                self._dictate_vk = vk
+            if not user32.RegisterHotKey(None, hk_id, mods, vk):
+                self._on_conflict(hk)
 
     def _run(self) -> None:
         from ctypes import wintypes
@@ -990,11 +1044,15 @@ def list_input_microphones() -> list[str]:
 # Main Desktop Application
 # ─────────────────────────────────────────────────────────────────────────────
 
-class TinyASRCapsuleApp:
+class TinyASRCapsuleApp(SettingsUI):
     CAPSULE_W = 296
     CAPSULE_H = 48
+    THEMES = THEMES
+    list_microphones = staticmethod(list_input_microphones)
+    format_key_event = staticmethod(format_tk_key_event)
 
     def __init__(self, start_minimized: bool = False, portable: bool = False) -> None:
+        self.base_dir = BASE_DIR
         self.runtime_paths = resolve_runtime_paths(BASE_DIR, force_portable=portable)
         ensure_portable_layout(self.runtime_paths)
         self.stats = StatsStore(self.runtime_paths.user_data_dir)
@@ -1004,21 +1062,16 @@ class TinyASRCapsuleApp:
         self.workflows = ChainedWorkflowEngine(self.runtime_paths.user_data_dir, self.macros)
         self.scratchpad = DailyScratchpad(self.runtime_paths.user_data_dir)
         self.history_store = DictationHistoryStore(self.runtime_paths.user_data_dir)
-        self.rolling_buffer = RollingDictationBuffer()
         self.incognito = IncognitoController(False)
-        self.idle_unloader = ModelIdleUnloader(idle_minutes=15)
-        self.audio_player = AudioTimestampPlayer()
-        self.dual_speaker_log = DualSpeakerCaptionLog()
-        self.mic_mute = MicMuteController(False)
         self.audio_health = AudioHealthMonitor()
         self.audio_watchdog = AudioDeviceWatchdog(timeout_s=4.5)
         self.plugins = PluginManager(BASE_DIR / 'plugins')
         self.plugins.load_all()
         self.vault_sync = VaultNoteSync(None)
         self.local_bridge: Optional[LocalBridgeServer] = None
-        self.workspace_profiles = WorkspaceProfileManager(self.runtime_paths.user_data_dir)
         self._meeting_session: Optional[MeetingCaptionSession] = None
         self._meeting_mode = False
+        self._meeting_device: Optional[int] = None
         enable_high_dpi()
         import tkinter as tk
         from PIL import ImageTk
@@ -1037,8 +1090,10 @@ class TinyASRCapsuleApp:
         if IS_WINDOWS:
             self.cfg["launch_at_startup"] = is_startup_enabled()
 
-        self.memory = MemoryStore(BASE_DIR / "user_data" / "memory.json")
-        self.trainer = LocalTrainer(BASE_DIR, self.memory)
+        self.memory = MemoryStore(self.runtime_paths.user_data_dir / "memory.json")
+        self.trainer = LocalTrainer(self.runtime_paths.user_data_dir.parent, self.memory)
+        self.idle_unloader = ModelIdleUnloader(
+            idle_minutes=int(self.cfg.get("ram_idle_unload_min", 15)), unload_fn=unload_native_models)
         self.warm_daemon: Optional[WarmTinyASRDaemon] = (
             WarmTinyASRDaemon(self.models_dir) if self.backend == "rust" else None
         )
@@ -1064,39 +1119,44 @@ class TinyASRCapsuleApp:
         self._eq_bars = [0.15] * 7
         self._speech_detected = False
         self._last_voice_ts = 0.0
-        self._history: deque[dict[str, str]] = deque(maxlen=10)
+        self._session_id = 0
+        self._feed_lock = threading.Lock()
+        self._lid_state = "off"       # off | waiting | running | done
+        self._lid_buf = bytearray()
+        self._clip_warned = False
+        self._monitor: Any = None     # hands-free listening stream
+        self._hf_session = False
+        self._hf_resume_at = 0.0
         self._downloading_codes: set[str] = set()
         self._visible = not start_minimized
         self._lang_search_query = ""
+        self._lang_filter = "all"
+        self._lang_gen = 0
+        self._lang_after: Any = None
+        self._lang_holder: Any = None
+        self._hist_query = ""
+        self._dl_labels: dict[str, Any] = {}
+        self._dl_percent: dict[str, int] = {}
+        self._subtab: dict[str, str] = {}
+        self._scroll: Any = None
+        self._page: Any = None
+        self._toast_lbl: Any = None
+        self._update_busy = False
+        self._tx_status: Any = None
+        self._tx: dict[str, Any] = {"busy": False, "status": "", "text": "", "result": None, "error": False}
         self._tucked_side: Optional[str] = None
-        self._settings_toast_lbl: Any = None
-        self._settings_toast_after: Any = None
-        self._settings_canvas: Any = None
-        self._lang_list_frame: Any = None
 
-        # Auto-start 100% offline localhost bridge for Browser Extension & scripts
-        if self.cfg.get("local_bridge_enabled", True):
-            try:
-                self.local_bridge = LocalBridgeServer(
-                    port=int(self.cfg.get("local_bridge_port", 18765)),
-                    stats_provider=lambda: {
-                        "status": "ok",
-                        "version": APP_VERSION,
-                        "language": self.cfg.get("language", "en"),
-                        "recording": self._recording,
-                        **self.stats.summary(),
-                    },
-                )
-                self.local_bridge.start()
-            except Exception:
-                self.local_bridge = None
+        self._sync_bridge()
 
         # Root window (Studio Capsule)
         self.root = tk.Tk()
         self.root.title("TinyASR")
         self.root.overrideredirect(True)
         self.root.attributes("-topmost", True)
+        # Real DPI scale: text already follows it, so every pixel size must too.
+        self.ui_scale = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
         self._apply_theme_colors()
+        self._size_capsule()
 
         sw = self.root.winfo_screenwidth()
         sh = self.root.winfo_screenheight()
@@ -1105,7 +1165,7 @@ class TinyASRCapsuleApp:
         y = self.cfg.get("window_y")
         if x is None or y is None:
             x = (sw - self.CAPSULE_W) // 2
-            y = sh - 108
+            y = sh - self.CAPSULE_H - round(60 * self.ui_scale)
         x, y = snap_to_edges(
             int(x), int(y), self.CAPSULE_W, self.CAPSULE_H, bounds, enabled=bool(self.cfg.get("edge_snap", True))
         )
@@ -1127,10 +1187,15 @@ class TinyASRCapsuleApp:
         self._dragged = False
         self._pill_img_ref: Any = None
         self._hitboxes: dict[str, tuple[int, int, int, int]] = {}
+        self._hover: Optional[str] = None
 
         self.canvas.bind("<ButtonPress-1>", self._on_press)
         self.canvas.bind("<B1-Motion>", self._on_drag)
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
+        self.canvas.bind("<Motion>", self._on_hover)
+        self.canvas.bind("<Leave>", lambda e: self._set_hover(None))
+        for ev in ("<Button-3>", "<Button-2>", "<Control-Button-1>"):
+            self.canvas.bind(ev, self._open_capsule_menu)
 
         self.preview_win: Optional[tk.Toplevel] = None
         self.preview_lbl: Optional[tk.Label] = None
@@ -1140,6 +1205,7 @@ class TinyASRCapsuleApp:
         self._settings_tab = "home"
         self._recording_hk_field: Optional[str] = None
 
+        self._apply_opacity()
         self._redraw_capsule()
         self.root.update_idletasks()
         if IS_WINDOWS:
@@ -1152,6 +1218,9 @@ class TinyASRCapsuleApp:
             switch_hk=self.cfg["switch_lang_hotkey"],
             on_dictate_down=lambda vk: self._ui_queue.put(("hotkey_dictate", vk)),
             on_switch_lang=lambda: self._ui_queue.put(("hotkey_switch",)),
+            on_conflict=lambda hk: self._ui_queue.put(("toast", self.L(
+                f"{hk} is used by another app. Choose another shortcut in Settings.",
+                f"{hk} অন্য অ্যাপ ব্যবহার করছে। সেটিংস থেকে অন্য শর্টকাট দিন।"), True)),
         )
         self.hotkey_listener.start()
 
@@ -1180,7 +1249,51 @@ class TinyASRCapsuleApp:
         self._preload_active_model()
         if self.cfg.get('auto_check_updates', True):
             threading.Thread(target=self._check_updates_bg, args=(True,), daemon=True).start()
+        self._last_slow_tick = 0.0
         self.root.after(30, self._tick)
+
+    # ── Small shared helpers ────────────────────────────────────────────────
+
+    def _save_config(self) -> None:
+        save_config(self.cfg, self.runtime_paths.config_path)
+
+    def _sync_bridge(self) -> None:
+        """Start or stop the localhost bridge used by the browser extension."""
+        want = bool(self.cfg.get("local_bridge_enabled", True))
+        if not want and self.local_bridge is not None:
+            bridge, self.local_bridge = self.local_bridge, None
+            threading.Thread(target=bridge.stop, daemon=True).start()
+        elif want and self.local_bridge is None:
+            try:
+                self.local_bridge = LocalBridgeServer(
+                    port=int(self.cfg.get("local_bridge_port", 18765)),
+                    stats_provider=lambda: {
+                        "status": "ok",
+                        "version": APP_VERSION,
+                        "language": self.cfg.get("language", "en"),
+                        "recording": self._recording,
+                        "total_words": self.stats.snapshot().total_words,
+                        "minutes_saved": self.stats.snapshot().minutes_saved,
+                    },
+                )
+                self.local_bridge.start()
+            except Exception:
+                self.local_bridge = None
+
+    def _reload_everything(self) -> None:
+        """Re-read settings and stores from disk after a restore."""
+        ud = self.runtime_paths.user_data_dir
+        self.cfg = load_config(self.runtime_paths.config_path)
+        self.stats = StatsStore(ud)
+        self.macros = VoiceMacroEngine(ud)
+        self.workflows = ChainedWorkflowEngine(ud, self.macros)
+        self.clipboard_ring = ClipboardRingStore(ud)
+        self.memory = MemoryStore(ud / "memory.json")
+        self.trainer = LocalTrainer(ud.parent, self.memory)
+        self.typer.mode, self.typer.auto_space = self.cfg["typing_mode"], self.cfg["auto_space"]
+        self.hotkey_listener.update_hotkeys(self.cfg["hotkey"], self.cfg["switch_lang_hotkey"])
+        self._apply_theme_colors()
+        self._apply_capsule_style()
 
     # ── Localization & Theme ────────────────────────────────────────────────
 
@@ -1206,15 +1319,17 @@ class TinyASRCapsuleApp:
             return 0
 
     def _preload_active_model(self) -> None:
-        if not self.warm_daemon:
-            return
+        """Warm the model in the background so the first dictation starts at once."""
         code = self.cfg["language"]
         if not is_pack_installed(code, self.models_dir):
             return
 
         def _worker() -> None:
             try:
-                self.warm_daemon.preload(code)  # type: ignore[union-attr]
+                if self.warm_daemon is not None:
+                    self.warm_daemon.preload(code)
+                elif self.backend == "native_py":
+                    get_native_model(code, self.models_dir)
             except Exception:
                 pass
 
@@ -1222,78 +1337,134 @@ class TinyASRCapsuleApp:
 
     # ── Capsule Rendering ───────────────────────────────────────────────────
 
-    def _redraw_capsule(self) -> None:
-        c = self.canvas
-        p = self.palette
-        c.delete("all")
-
-        border = p["pill_border_rec"] if self._recording else p["pill_border"]
-        pil_pill = render_capsule_pil(
-            self.CAPSULE_W, self.CAPSULE_H, p["pill_top"], p["pill_bot"], border, p["pill_spec"]
+    def _size_capsule(self) -> None:
+        disp = CapsuleDisplayConfig(
+            mode=str(self.cfg.get("capsule_mode", "pill")), size=str(self.cfg.get("capsule_size", "normal")),
+            opacity=float(self.cfg.get("capsule_opacity", 0.96)),
         )
-        self._pill_img_ref = self.ImageTk.PhotoImage(pil_pill)
+        w, h = disp.dimensions()
+        self.CAPSULE_W, self.CAPSULE_H = round(w * self.ui_scale), round(h * self.ui_scale)
+        self._opacity = disp.clamped_opacity()
+
+    def _apply_opacity(self) -> None:
+        try:
+            self.root.attributes("-alpha", self._opacity)
+        except Exception:
+            pass
+
+    def _apply_capsule_style(self) -> None:
+        """Resize in place around the same centre and keep the capsule on screen."""
+        cx = self.root.winfo_x() + self.CAPSULE_W // 2
+        cy = self.root.winfo_y() + self.CAPSULE_H // 2
+        self._size_capsule()
+        self._apply_opacity()
+        self._tucked_side = None
+        bounds = get_virtual_screen_bounds(self.root.winfo_screenwidth(), self.root.winfo_screenheight())
+        x, y = snap_to_edges(cx - self.CAPSULE_W // 2, cy - self.CAPSULE_H // 2, self.CAPSULE_W, self.CAPSULE_H, bounds, enabled=False)
+        self.canvas.configure(width=self.CAPSULE_W, height=self.CAPSULE_H)
+        self.root.geometry(f"{self.CAPSULE_W}x{self.CAPSULE_H}+{x}+{y}")
+        self.cfg["window_x"], self.cfg["window_y"] = x, y
+        self._save_config()
+        self._redraw_capsule()
+
+    def _fit_text(self, text: str, font: tuple, width: int) -> str:
+        from tkinter import font as tkfont
+
+        f = tkfont.Font(root=self.root, font=font)
+        if f.measure(text) <= width:
+            return text
+        while text and f.measure(text + "…") > width:
+            text = text[:-1]
+        return text.rstrip() + "…"
+
+    def _redraw_capsule(self) -> None:
+        c, p, u = self.canvas, self.palette, self.ui_scale
+        dot = self.cfg.get("capsule_mode") == "mini_dot"
+        W, H = self.CAPSULE_W, self.CAPSULE_H
+        cy = H / 2
+        z = H / (48 * u) if not dot else 42 / 48        # icon size follows capsule height
+        px = lambda v: v * u * z
+
+        mic_x = W / 2 if dot else px(44)
+        box = {"mic": (mic_x, cy, px(17))}
+        if not dot:
+            box["close"] = (W - px(21), cy, px(11))
+            box["settings"] = (W - px(47), cy, px(12))
+            pill_r = W - px(66)
+            pill_l = pill_r - px(46)
+            self._hitboxes = {"lang": (pill_l, cy - px(13), pill_r, cy + px(13))}
+        else:
+            self._hitboxes = {}
+        self._hitboxes.update({k: (x - r, y - r, x + r, y + r) for k, (x, y, r) in box.items()})
+
+        key = (W, H, dot, self._recording, self._hover, self.cfg["theme"])
+        if getattr(self, "_shell_key", None) != key:
+            self._shell_key = key
+            self._pill_img_ref = self.ImageTk.PhotoImage(
+                render_capsule_shell(W, H, p, box, None if dot else self._hitboxes["lang"], self._recording, self._hover, u * z))
+        c.delete("all")
         c.create_image(0, 0, anchor="nw", image=self._pill_img_ref)
+        self._bar_ids: list[int] = []
+        if dot:
+            return
 
-        cy = self.CAPSULE_H // 2
-
-        # 6-dot drag grip
-        for dx in (15, 20):
-            for dy in (cy - 6, cy, cy + 6):
-                c.create_oval(dx - 1, dy - 1, dx + 1, dy + 1, fill=p["fg_subtle"], outline="")
-
-        # Vector Mic Button
-        mx, mr = 44, 15
-        self._hitboxes["mic"] = (mx - mr - 2, cy - mr - 2, mx + mr + 2, cy + mr + 2)
-        mic_fill = p["rec_ring"] if self._recording else p["seg_bg"]
-        mic_outline = p["rec_ring"] if self._recording else p["pill_border"]
-        c.create_oval(mx - mr, cy - mr, mx + mr, cy + mr, fill=mic_fill, outline=mic_outline, width=1.2)
-        fg_icon = "#FFFFFF" if self._recording else p["fg"]
-        c.create_rectangle(mx - 3, cy - 7, mx + 3, cy + 1, fill=fg_icon, outline=fg_icon, width=1)
-        c.create_oval(mx - 3, cy - 9, mx + 3, cy - 4, fill=fg_icon, outline="")
-        c.create_oval(mx - 3, cy - 2, mx + 3, cy + 3, fill=fg_icon, outline="")
-        c.create_arc(mx - 6, cy - 4, mx + 6, cy + 6, start=180, extent=180, style="arc", outline=fg_icon, width=1.5)
-        c.create_line(mx, cy + 6, mx, cy + 9, fill=fg_icon, width=1.5)
-        c.create_line(mx - 3, cy + 9, mx + 3, cy + 9, fill=fg_icon, width=1.5)
-
-        # Center Zone
+        k = self._make_kit()
+        small = W / u < 260
+        f1, f2 = k.font(9, True), k.font(8)
+        tx, room = px(70), int(self._hitboxes["lang"][0] - px(70) - px(8))
         if self._recording:
-            bx_start = 74
-            for i, lvl in enumerate(self._eq_bars):
-                bh = max(4, int(lvl * 22))
-                x0 = bx_start + i * 8
-                c.create_rectangle(x0, cy - bh // 2, x0 + 4, cy + bh // 2, fill=p["rec_ring"], outline="")
-            c.create_text(136, cy, text=self.t("listening"), fill=p["rec_ring"], font=("Segoe UI Semibold", 9), anchor="w")
+            n, step, bw = 7, px(6.5), px(3)
+            for i in range(n):
+                self._bar_ids.append(c.create_rectangle(tx + i * step, cy - 2, tx + i * step + bw, cy + 2, fill=p["rec_ring"], outline=""))
+            if not small:
+                lx = tx + n * step + px(6)
+                c.create_text(lx, cy, text=self._fit_text(self.t("listening"), f1, int(room - n * step - px(6))), fill=p["fg"], font=f1, anchor="w")
+            self._update_bars()
         else:
             pack = get_pack(self.cfg["language"])
-            c.create_text(70, cy - 6, text=pack.name[:14], fill=p["fg"], font=("Segoe UI Semibold", 9), anchor="w")
-            c.create_text(70, cy + 8, text=self.cfg["hotkey"], fill=p["fg_muted"], font=("Segoe UI", 8), anchor="w")
+            c.create_text(tx, cy - px(7), text=self._fit_text(pack.name, f1, room), fill=p["fg"], font=f1, anchor="w")
+            c.create_text(tx, cy + px(8), text=self._fit_text(self.cfg["hotkey"], f2, room), fill=p["fg_muted"], font=f2, anchor="w")
+        x0, _, x1, _ = self._hitboxes["lang"]
+        c.create_text((x0 + x1) / 2, cy, text=get_pack(self.cfg["language"]).short, fill=p["fg"], font=f1)
 
-        # Language Pill
-        lx0, ly0, lx1, ly1 = 180, 12, 228, 36
-        self._hitboxes["lang"] = (lx0, ly0, lx1, ly1)
-        c.create_rectangle(lx0 + 8, ly0, lx1 - 8, ly1, fill=p["seg_bg"], outline="")
-        c.create_oval(lx0, ly0, lx0 + 16, ly1, fill=p["seg_bg"], outline="")
-        c.create_oval(lx1 - 16, ly0, lx1, ly1, fill=p["seg_bg"], outline="")
-        c.create_text((lx0 + lx1) // 2, cy, text=get_pack(self.cfg["language"]).short, fill=p["fg"], font=("Segoe UI Semibold", 9))
+    def _update_bars(self) -> None:
+        cy, top = self.CAPSULE_H / 2, self.CAPSULE_H * 0.23
+        for item, lvl in zip(self._bar_ids, self._eq_bars):
+            x0, _, x1, _ = self.canvas.coords(item)
+            half = max(1.5, lvl * top)
+            self.canvas.coords(item, x0, cy - half, x1, cy + half)
 
-        # Settings Gear
-        gx = 248
-        self._hitboxes["settings"] = (gx - 12, cy - 12, gx + 12, cy + 12)
-        c.create_oval(gx - 5, cy - 5, gx + 5, cy + 5, outline=p["fg_muted"], width=1.6)
-        c.create_oval(gx - 1.8, cy - 1.8, gx + 1.8, cy + 1.8, fill=p["fg_muted"], outline="")
-        for ang in range(0, 360, 60):
-            rad = math.radians(ang)
-            c.create_line(
-                gx + math.cos(rad) * 5.2, cy + math.sin(rad) * 5.2,
-                gx + math.cos(rad) * 7.6, cy + math.sin(rad) * 7.6,
-                fill=p["fg_muted"], width=1.6,
-            )
+    def _set_hover(self, name: Optional[str]) -> None:
+        if name != self._hover:
+            self._hover = name
+            self.canvas.configure(cursor="hand2" if name else "fleur")
+            self._redraw_capsule()
 
-        # Hide / Close 'x'
-        cx_btn = 276
-        self._hitboxes["close"] = (cx_btn - 11, cy - 11, cx_btn + 11, cy + 11)
-        c.create_line(cx_btn - 4, cy - 4, cx_btn + 4, cy + 4, fill=p["fg_subtle"], width=1.5)
-        c.create_line(cx_btn + 4, cy - 4, cx_btn - 4, cy + 4, fill=p["fg_subtle"], width=1.5)
+    def _on_hover(self, event: Any) -> None:
+        if not self._drag_origin:
+            self._set_hover(self._hit_test(event.x, event.y))
+
+    def _open_capsule_menu(self, event: Any) -> str:
+        L = self.L
+        m = self._make_kit().menu(self.root)
+        m.add_command(label=L("Stop", "থামান") if self._recording else L(f"Start dictation    {self.cfg['hotkey']}", f"কথা শুরু করুন    {self.cfg['hotkey']}"),
+                      command=self.toggle_recording)
+        m.add_separator()
+        for code in self.cfg["pinned_languages"]:
+            if code in PACK_BY_CODE:
+                mark = "●  " if code == self.cfg["language"] else "     "
+                m.add_command(label=mark + get_pack(code).name, command=lambda c=code: self.set_active_language(c))
+        m.add_separator()
+        dot = self.cfg.get("capsule_mode") == "mini_dot"
+        m.add_command(label=L("Show full capsule", "পুরো ক্যাপসুল দেখান") if dot else L("Shrink to a dot", "ছোট ডট করুন"),
+                      command=lambda: self._set_capsule_shape(self.cfg.get("capsule_size", "normal") if dot else "mini_dot"))
+        m.add_command(label=L("History", "হিস্ট্রি"), command=lambda: self.open_settings("history"))
+        m.add_command(label=L("Settings", "সেটিংস"), command=self.open_settings)
+        m.add_separator()
+        m.add_command(label=L("Hide", "লুকান"), command=self._on_capsule_close)
+        m.add_command(label=L("Quit", "বন্ধ করুন"), command=self.quit_app)
+        m.tk_popup(event.x_root, event.y_root)
+        return "break"
 
     # ── Mouse & Edge Snap ───────────────────────────────────────────────────
 
@@ -1427,7 +1598,7 @@ class TinyASRCapsuleApp:
         else:
             self.start_recording()
 
-    def start_recording(self, ptt_vk: int = 0) -> None:
+    def start_recording(self, ptt_vk: int = 0, preroll: bytes = b"") -> None:
         if self._recording:
             return
         if self.backend == "missing":
@@ -1443,60 +1614,103 @@ class TinyASRCapsuleApp:
             self.open_settings(tab="languages")
             return
 
+        self._close_monitor()
         self._recording = True
+        self._session_id += 1
         self._ptt_vk = ptt_vk
         self._speech_detected = False
+        self._clip_warned = False
         self._last_voice_ts = time.monotonic()
-        self._redraw_capsule()
-
-        if self.cfg.get("sound_cue", True):
-            play_sound_cue(start=True)
-
         self._session_pcm_buf.clear()
-        use_dual = (
-            bool(self.cfg.get("dual_model_enabled", False))
-            and self.dual_daemon is not None
-            and is_pack_installed(str(self.cfg.get("secondary_language", "bn")), self.models_dir)
-        )
+        self.noise_filter.preset = self.cfg.get("noise_filter", "balanced")
+        self.noise_filter.reset()
+        self._lid_buf.clear()
+        pins = [c for c in self.cfg["pinned_languages"] if is_pack_installed(c, self.models_dir)]
+        detect = self.cfg.get("auto_detect_language_lid", False) and len(pins) > 1 and self.lid_detector.is_available()
+        self._lid_state = "waiting" if detect else "off"
+        self._redraw_capsule()
+        self._sync_mic_button()
+        self.root.update_idletasks()
         try:
-            if use_dual:
-                sec_code = str(self.cfg.get("secondary_language", "bn"))
-                self.dual_daemon.start_session(  # type: ignore[union-attr]
-                    primary_lang=code,
-                    secondary_lang=sec_code,
-                    on_partial=lambda txt: self._ui_queue.put(("partial", txt)),
-                    on_commit=lambda txt, chosen: self._ui_queue.put(("commit", txt, chosen)),
-                    on_error=lambda msg: self._ui_queue.put(("error", msg)),
-                )
-            elif self.warm_daemon is not None:
-                self.warm_daemon.start_session(
-                    lang_code=code,
-                    on_ready=lambda: None,
-                    on_partial=lambda txt: self._ui_queue.put(("partial", txt)),
-                    on_commit=lambda txt: self._ui_queue.put(("commit", txt, code)),
-                    on_error=lambda msg: self._ui_queue.put(("error", msg)),
-                )
-            else:
-                self.cli_session = TinyASRStreamSession(
-                    language=code,
-                    models_dir=self.models_dir,
-                    on_partial=lambda txt: self._ui_queue.put(("partial", txt)),
-                    on_commit=lambda txt: self._ui_queue.put(("commit", txt, code)),
-                    on_error=lambda msg: self._ui_queue.put(("error", msg)),
-                )
-                self.cli_session.start()
+            self._start_engine(code)
         except Exception as exc:
             self._recording = False
             self._redraw_capsule()
+            self._sync_mic_button()
             self._show_toast(str(exc), warn=True)
             return
 
-        self.audio_ducker.enabled = bool(self.cfg.get('auto_audio_ducking', True))
-        self.noise_filter.reset()
-        self.preroll_buf.clear()
+        if self.cfg.get("sound_cue", True) and not self._hf_session:
+            play_sound_cue(True, float(self.cfg.get("sound_cue_volume", 0.35)), str(self.cfg.get("custom_cue_wav", "")))
+        self.audio_ducker.enabled = bool(self.cfg.get('auto_audio_ducking', True)) and not self._meeting_mode
         self.audio_ducker.duck()
+        if preroll:
+            self._feed(preroll)
+        self.audio_watchdog.heartbeat()
         if not self._open_audio_stream():
             self.stop_recording(flush=False)
+
+    def _start_engine(self, code: str) -> None:
+        sid = self._session_id
+        put = self._ui_queue.put
+        partial = lambda txt: put(("partial", txt, sid))
+        error = lambda msg: put(("error", msg, sid))
+        if self.warm_daemon is not None:
+            sec = str(self.cfg.get("secondary_language", "bn"))
+            if self.cfg.get("dual_model_enabled", False) and self.dual_daemon is not None and is_pack_installed(sec, self.models_dir):
+                self.dual_daemon.start_session(
+                    primary_lang=code, secondary_lang=sec, on_partial=partial,
+                    on_commit=lambda txt, chosen: put(("commit", txt, chosen)), on_error=error)
+                return
+            self.warm_daemon.start_session(
+                lang_code=code, on_ready=lambda: None, on_partial=partial,
+                on_commit=lambda txt: put(("commit", txt, code)), on_error=error)
+            return
+        self.cli_session = TinyASRStreamSession(
+            language=code, models_dir=self.models_dir, on_partial=partial,
+            on_commit=lambda txt: put(("commit", txt, code)), on_error=error)
+        self.cli_session.start()
+
+    def _stop_engine(self, flush: bool) -> None:
+        if self.dual_daemon is not None and self.dual_daemon._active:
+            self._bg(lambda: self.dual_daemon.stop_session(flush))
+        elif self.warm_daemon is not None:
+            if flush:
+                self._bg(lambda: self.warm_daemon.stop_session(True))
+            else:
+                self.warm_daemon.stop_session(False)
+        elif self.cli_session is not None:
+            sess, self.cli_session = self.cli_session, None
+            self._bg(lambda: sess.stop(flush))
+
+    def _push_audio(self, pcm: bytes) -> None:
+        if self.dual_daemon is not None and self.dual_daemon._active:
+            self.dual_daemon.push_pcm16(pcm)
+        elif self.warm_daemon is not None:
+            self.warm_daemon.push_pcm16(pcm)
+        elif self.cli_session is not None:
+            # The engine takes at most one second per push.
+            for i in range(0, len(pcm), 16000):
+                self.cli_session.push_pcm16(pcm[i : i + 16000])
+
+    def _feed(self, pcm: bytes) -> None:
+        """Send 16 kHz audio to the engine, keeping a copy while the language is undecided."""
+        pcm = self.noise_filter.process_pcm16(pcm)
+        with self._feed_lock:
+            if self._lid_state in ("waiting", "running") and len(self._lid_buf) < 8 * 32000:
+                self._lid_buf.extend(pcm)
+            self._push_audio(pcm)
+
+    def _input_device(self, sd: Any) -> tuple[Optional[int], int]:
+        """Resolve the chosen input (or the loopback source for meetings) and its sample rate."""
+        idx: Optional[int] = self._meeting_device if self._meeting_mode else None
+        name = self.cfg.get("mic_device", "default")
+        if idx is None and name and name != "default":
+            for i, d in enumerate(sd.query_devices()):
+                if d.get("max_input_channels", 0) > 0 and str(d.get("name", "")).strip() == name:
+                    idx = i
+                    break
+        return idx, int(sd.query_devices(idx, "input").get("default_samplerate", 16000)) or 16000
 
     def _open_audio_stream(self) -> bool:
         try:
@@ -1505,38 +1719,34 @@ class TinyASRCapsuleApp:
             self._show_toast(f"Audio library error: {exc}", warn=True)
             return False
 
-        target_name = self.cfg.get("mic_device", "default")
         for attempt in range(2):
             try:
-                dev_idx: Optional[int] = None
-                if target_name and target_name != "default":
-                    for i, d in enumerate(sd.query_devices()):
-                        if d.get("max_input_channels", 0) > 0 and d.get("name") == target_name:
-                            dev_idx = i
-                            break
-                dev_info = sd.query_devices(dev_idx, "input")
-                sr = int(dev_info.get("default_samplerate", 16000)) or 16000
+                dev_idx, sr = self._input_device(sd)
                 self._audio_rate = sr
                 blocksize = max(256, int(sr * (self.cfg.get("chunk_ms", 160) / 1000.0)))
+                hands_free, frame_ms = self._hf_session, blocksize * 1000.0 / sr
 
                 def _cb(indata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
                     if not self._recording:
                         return
                     mono = indata[:, 0] if indata.ndim > 1 else indata
+                    self.audio_watchdog.heartbeat()
                     rms = float(np.sqrt(np.mean(np.square(mono), dtype=np.float32)))
                     self._rms_level = min(1.0, rms * 11.0)
                     if rms > 0.014:
                         self._speech_detected = True
                         self._last_voice_ts = time.monotonic()
-                    pcm = resample_linear_int16(mono, self._audio_rate, 16000)
+                    if self.cfg.get("audio_clip_warning", True) and not self._clip_warned:
+                        if self.audio_health.inspect_frame(mono).state == "clipping":
+                            self._clip_warned = True
+                            self._ui_queue.put(("toast", self.L("Your microphone is too loud. Move back a little.",
+                                                                "মাইকে আওয়াজ বেশি জোরে আসছে। একটু দূর থেকে বলুন।"), True))
+                    pcm = resample_linear_int16(mono, sr, 16000)
                     if self.cfg.get("save_training_audio", False) and len(self._session_pcm_buf) < 1_920_000:
                         self._session_pcm_buf.extend(pcm)
-                    if self.cfg.get("dual_model_enabled", False) and self.dual_daemon is not None and self.dual_daemon._active:
-                        self.dual_daemon.push_pcm16(pcm)
-                    elif self.warm_daemon is not None:
-                        self.warm_daemon.push_pcm16(pcm)
-                    elif self.cli_session is not None:
-                        self.cli_session.push_pcm16(pcm)
+                    self._feed(pcm)
+                    if hands_free and self.hands_free.feed_rms(rms, frame_ms).action == "commit":
+                        self._ui_queue.put(("hands_free_stop",))
 
                 self._audio_stream = sd.InputStream(
                     device=dev_idx, channels=1, samplerate=sr, dtype="float32", blocksize=blocksize, callback=_cb
@@ -1571,18 +1781,14 @@ class TinyASRCapsuleApp:
                 pass
             self._audio_stream = None
 
-        if self.dual_daemon is not None and self.dual_daemon._active:
-            threading.Thread(target=self.dual_daemon.stop_session, args=(flush,), daemon=True).start()
-        elif self.warm_daemon is not None:
-            threading.Thread(target=self.warm_daemon.stop_session, args=(flush,), daemon=True).start()
-        elif self.cli_session is not None:
-            sess = self.cli_session
-            self.cli_session = None
-            threading.Thread(target=sess.stop, args=(flush,), daemon=True).start()
-
+        self._stop_engine(flush)
+        self._lid_state = "off"
         self.audio_ducker.restore()
-        if self.cfg.get("sound_cue", True):
-            play_sound_cue(start=False)
+        if self.cfg.get("sound_cue", True) and not self._hf_session:
+            play_sound_cue(False, float(self.cfg.get("sound_cue_volume", 0.35)), str(self.cfg.get("custom_cue_wav", "")))
+        self._hf_session = False
+        self._hf_resume_at = time.monotonic() + 0.6
+        self._sync_mic_button()
 
         self._hide_preview()
         self._redraw_capsule()
@@ -1599,7 +1805,7 @@ class TinyASRCapsuleApp:
             entry = self._meeting_session.add_caption(raw_text, language=lang_code)
             if entry is not None:
                 overlay = "\n".join(self._meeting_session.get_overlay_lines(max_lines=2))
-                self.root.after(0, lambda o=overlay: self._show_preview_text(o))
+                self._post(lambda o=overlay: self._show_preview_text(o))
             return
         """Run wake-word -> Voice Macros -> Pinned Templates -> Text Pipeline in worker thread."""
         if bool(self.cfg.get("hands_free_enabled", False)) and bool(self.cfg.get("hands_free_wake_word", False)):
@@ -1623,10 +1829,12 @@ class TinyASRCapsuleApp:
                 self._ui_queue.put(("toast", f"Macro: {macro_res.label} ({macro_res.message})", not macro_res.executed))
                 return
 
+        if self._run_voice_command(raw_text, lang_code):
+            return
+
         tpl = self.clipboard_ring.match_voice_template(raw_text)
         if tpl is not None:
             self.clipboard_ring.push_dictation(tpl.text, language=lang_code)
-            self._ui_queue.put(("history_add", tpl.text, lang_code))
             self.typer.type_text(tpl.text)
             self._ui_queue.put(("toast", f"Inserted template: {tpl.name}", False))
             return
@@ -1662,7 +1870,7 @@ class TinyASRCapsuleApp:
                     self.history_store.add(res.text, language=lang_code, profile=str(self.cfg.get("dictation_profile", "chat")))
                 except Exception:
                     pass
-                self._ui_queue.put(("history_add", res.text, lang_code))
+                self._post(lambda: self._refresh("tools.history"))
             final_txt = self.plugins.apply_text_transforms(res.text, lang_code) if bool(self.cfg.get("plugins_enabled", True)) else res.text
             self.typer.type_text(final_txt)
             if bool(self.cfg.get("plugins_enabled", True)):
@@ -1675,6 +1883,31 @@ class TinyASRCapsuleApp:
                     daemon=True,
                 ).start()
 
+    def _run_voice_command(self, raw_text: str, lang_code: str) -> bool:
+        """Editing, terminal and spreadsheet commands. Returns True when one was handled."""
+        if self.cfg.get("voice_cursor_edit", True):
+            cmd = match_cursor_edit_command(raw_text)
+            if cmd is not None:
+                execute_cursor_edit(cmd)
+                self._ui_queue.put(("toast", cmd.label, False))
+                return True
+        if self.cfg.get("cli_voice_commands", False):
+            cli = match_cli_voice_command(raw_text)
+            if cli is not None:
+                self.typer.type_text(cli.command, auto_space=False)
+                return True
+        if self.cfg.get("spreadsheet_entry_mode", False) and has_spreadsheet_commands(raw_text):
+            def cell(text: str) -> None:
+                res = process_dictated_text(
+                    text, lang_code=lang_code, voice_commands=False, memory=self.memory,
+                    snippets=self.cfg.get("snippets", {}), smart_format=False,
+                    number_formatting=bool(self.cfg.get("number_formatting", True)))
+                self.typer.type_text(res.text or text, auto_space=False)
+
+            execute_spreadsheet_actions(parse_spreadsheet_utterance(raw_text), type_fn=cell)
+            return True
+        return False
+
     # ── Preview Bubble & Toast ──────────────────────────────────────────────
 
     def _ensure_preview_win(self) -> None:
@@ -1684,8 +1917,9 @@ class TinyASRCapsuleApp:
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.withdraw()
-        lbl = self.tk.Label(win, text="", font=("Segoe UI", 9), padx=12, pady=6, wraplength=320, justify="left")
-        lbl.pack()
+        k = self._make_kit()
+        lbl = self.tk.Label(win, text="", font=k.font(10), padx=k.s(14), pady=k.s(8), wraplength=k.s(380), justify="left")
+        lbl.pack(padx=1, pady=1)
         win.update_idletasks()
         if IS_WINDOWS:
             apply_win32_noactivate(self._get_hwnd(win))
@@ -1698,14 +1932,21 @@ class TinyASRCapsuleApp:
         self.preview_win.update_idletasks()
         pw, ph = self.preview_win.winfo_reqwidth(), self.preview_win.winfo_reqheight()
         rx = self.root.winfo_x() + (self.CAPSULE_W - pw) // 2
+        vx, _, vw, _ = get_virtual_screen_bounds(self.root.winfo_screenwidth(), self.root.winfo_screenheight())
+        rx = max(vx + 8, min(rx, vx + vw - pw - 8))
         ry = self.root.winfo_y() - ph - 8
         if ry < 8:
             ry = self.root.winfo_y() + self.CAPSULE_H + 8
-        self.preview_win.geometry(f"+{max(8, rx)}+{ry}")
+        self.preview_win.geometry(f"+{rx}+{ry}")
 
     def _show_preview_text(self, text: str) -> None:
-        if not self.cfg.get("show_live_preview", True) or not text:
+        if not (self.cfg.get("show_live_preview", True) or self._meeting_mode) or not text:
             return
+        if self._toast_hide_after:
+            self.root.after_cancel(self._toast_hide_after)
+            self._toast_hide_after = None
+        if len(text) > 240:  # keep the newest words in view during long dictation
+            text = "…" + text[-240:].split(" ", 1)[-1]
         self._ensure_preview_win()
         p = self.palette
         self.preview_win.configure(bg=p["card_border"])  # type: ignore[union-attr]
@@ -1718,31 +1959,8 @@ class TinyASRCapsuleApp:
 
     def _show_toast(self, text: str, warn: bool = False, duration_ms: int = 2600) -> None:
         p = self.palette
-        # If Settings window is open & visible, display toast cleanly inside Settings status bar
-        if (
-            self.settings_win is not None
-            and self.settings_win.winfo_exists()
-            and self._settings_toast_lbl is not None
-            and self._settings_toast_lbl.winfo_exists()
-        ):
-            self._settings_toast_lbl.configure(
-                text=text,
-                bg=p["warn_bg"] if warn else p["accent_soft"],
-                fg=p["warn_fg"] if warn else p["fg"],
-            )
-            self._settings_toast_lbl.pack(side="bottom", fill="x", padx=20, pady=(0, 10))
-            if self._settings_toast_after:
-                try:
-                    self.settings_win.after_cancel(self._settings_toast_after)
-                except Exception:
-                    pass
-            def _clear_settings_toast() -> None:
-                try:
-                    if self._settings_toast_lbl and self._settings_toast_lbl.winfo_exists():
-                        self._settings_toast_lbl.pack_forget()
-                except Exception:
-                    pass
-            self._settings_toast_after = self.settings_win.after(duration_ms, _clear_settings_toast)
+        if self._settings_open() and self.settings_win.state() != "iconic" and not self._recording:
+            self._settings_toast(text, warn, duration_ms)
             return
 
         self._ensure_preview_win()
@@ -1780,17 +1998,27 @@ class TinyASRCapsuleApp:
                         self.toggle_recording()
                 elif kind == "hotkey_switch":
                     self.cycle_language()
+                elif kind == "call":
+                    try:
+                        ev[1]()
+                    except Exception as exc:
+                        self._recent_errors.append(f"{type(exc).__name__}: {exc}"[:180])
                 elif kind == "partial":
-                    self._show_preview_text(ev[1])
+                    if self._recording and ev[2] == self._session_id:
+                        self._show_preview_text(ev[1])
+                elif kind == "hands_free_start":
+                    if self._monitor is not None and not self._recording:
+                        opening = self.preroll_buf.get_bytes()
+                        self._hf_session = True
+                        self.start_recording(preroll=opening)
+                        if not self._recording:
+                            self._hf_session = False
+                            self._hf_resume_at = time.monotonic() + 15
+                elif kind == "hands_free_stop":
+                    if self._recording and self._hf_session:
+                        self.stop_recording(flush=True)
                 elif kind == "commit":
                     threading.Thread(target=self._handle_committed_text, args=(ev[1], ev[2]), daemon=True).start()
-                elif kind == "history_add":
-                    txt, lang_code = ev[1], ev[2]
-                    self._history.appendleft(
-                        {"time": datetime.now().strftime("%H:%M"), "lang": lang_code.upper(), "text": txt}
-                    )
-                    if self.settings_win and self._settings_tab == "history":
-                        self._render_settings_body()
                 elif kind == "toast":
                     self._show_toast(ev[1], warn=bool(ev[2]))
                 elif kind == "session_resume":
@@ -1819,6 +2047,8 @@ class TinyASRCapsuleApp:
                     except Exception:
                         pass
                 elif kind == "error":
+                    if len(ev) > 2 and ev[2] != self._session_id:
+                        continue
                     self._recent_errors.append(str(ev[1])[:180])
                     if len(self._recent_errors) > 30:
                         self._recent_errors = self._recent_errors[-20:]
@@ -1828,12 +2058,17 @@ class TinyASRCapsuleApp:
                     code, ok, msg = ev[1], ev[2], ev[3]
                     self._downloading_codes.discard(code)
                     if ok:
-                        self._show_toast(f"{get_pack(code).name} installed offline")
+                        self._show_toast(self.L(f"{get_pack(code).name} is ready.", f"{get_pack(code).name} প্রস্তুত।"))
+                        if code not in self.cfg["pinned_languages"]:
+                            self.cfg["pinned_languages"].append(code)
+                        if not is_pack_installed(self.cfg["language"], self.models_dir):
+                            self.cfg["language"] = code
+                        self._save_config()
+                        self._redraw_capsule()
                         self._preload_active_model()
                     else:
-                        self._show_toast(msg, warn=True, duration_ms=3500)
-                    if self.settings_win and self._settings_tab == "languages":
-                        self._render_settings_body()
+                        self._show_toast(self.L(f"Download failed: {msg}", f"ডাউনলোড হয়নি: {msg}"), warn=True, duration_ms=5000)
+                    self._refresh("languages", "home")
         except queue.Empty:
             pass
 
@@ -1844,7 +2079,10 @@ class TinyASRCapsuleApp:
                 wave = 0.25 + 0.75 * abs(math.sin(now * 8.0 + i * 0.85))
                 target = max(0.16, min(1.0, base * wave + 0.12))
                 self._eq_bars[i] = self._eq_bars[i] * 0.55 + target * 0.45
-            self._redraw_capsule()
+            self._update_bars()
+            self._maybe_detect_language()
+            if self.cfg.get("auto_reconnect_mic", True) and self.audio_watchdog.check_and_recover(True):
+                self._reconnect_mic()
 
             if self._ptt_vk > 0 and not is_vk_pressed(self._ptt_vk):
                 self.stop_recording(flush=True)
@@ -1854,7 +2092,29 @@ class TinyASRCapsuleApp:
                 if (time.monotonic() - self._last_voice_ts) >= silence_limit:
                     self.stop_recording(flush=True)
 
+        now = time.monotonic()
+        if now - self._last_slow_tick > 1.0:
+            self._last_slow_tick = now
+            self._sync_hands_free()
+            if self._recording:
+                self.idle_unloader.touch()
+            else:
+                self.idle_unloader.check()
+            if int(now) % 20 == 0:
+                self._sync_system_theme()
         self.root.after(35, self._tick)
+
+    def _reconnect_mic(self) -> None:
+        """The stream went silent (unplugged or asleep): reopen it without ending the dictation."""
+        stream, self._audio_stream = self._audio_stream, None
+        try:
+            if stream is not None:
+                stream.abort()
+                stream.close()
+        except Exception:
+            pass
+        if not self._open_audio_stream():
+            self.stop_recording(flush=True)
 
     # ── System Tray ─────────────────────────────────────────────────────────
 
@@ -1867,14 +2127,14 @@ class TinyASRCapsuleApp:
                     def _cb(icon, item):
                         self.cfg["dictation_profile"] = prof
                         save_config(self.cfg, self.runtime_paths.config_path)
-                        self.root.after(0, lambda p=prof: self._show_toast(f"Profile → {p.capitalize()}", duration_ms=1400))
+                        self._post(lambda p=prof: self._show_toast(f"Profile → {p.capitalize()}", duration_ms=1400))
                     return _cb
 
                 def _set_mic(mic_name: str):
                     def _cb(icon, item):
                         self.cfg["mic_device"] = mic_name
                         save_config(self.cfg, self.runtime_paths.config_path)
-                        self.root.after(0, lambda m=mic_name: self._show_toast(f"Mic → {m[:28]}", duration_ms=1600))
+                        self._post(lambda m=mic_name: self._show_toast(f"Mic → {m[:28]}", duration_ms=1600))
                     return _cb
 
                 profile_items = [
@@ -1899,23 +2159,23 @@ class TinyASRCapsuleApp:
                 menu = pystray.Menu(
                     pystray.MenuItem(
                         lambda _: self.t("tray_hide") if self._visible else self.t("tray_show"),
-                        lambda icon, item: self.root.after(0, self.toggle_capsule_visibility),
+                        lambda icon, item: self._post(self.toggle_capsule_visibility),
                         default=True,
                     ),
                     pystray.MenuItem(
                         lambda _: "Stop Meeting Captions (.md)" if self._meeting_mode else "Live Meeting Captions (Loopback)",
-                        lambda icon, item: self.root.after(0, self.toggle_meeting_captions),
+                        lambda icon, item: self._post(self.toggle_meeting_captions),
                     ),
                     pystray.MenuItem("Quick Profile", pystray.Menu(*profile_items)),
                     pystray.MenuItem("Microphone", pystray.Menu(*mic_items)),
                     pystray.MenuItem(
                         lambda _: self.t("tray_settings"),
-                        lambda icon, item: self.root.after(0, self.open_settings),
+                        lambda icon, item: self._post(self.open_settings),
                     ),
                     pystray.Menu.SEPARATOR,
                     pystray.MenuItem(
                         lambda _: self.t("tray_quit"),
-                        lambda icon, item: self.root.after(0, self.quit_app),
+                        lambda icon, item: self._post(self.quit_app),
                     ),
                 )
                 self.tray_icon = pystray.Icon("TinyASR", render_tray_icon_pil(False), "TinyASR Voice Typer", menu)
@@ -1951,8 +2211,11 @@ class TinyASRCapsuleApp:
             self.sys_monitor.stop()
         except Exception:
             pass
+        self._close_monitor()
         self.stop_recording(flush=False)
         self.hotkey_listener.stop()
+        if self.local_bridge is not None:
+            self._bg(self.local_bridge.stop)
         if self.warm_daemon is not None:
             self.warm_daemon.shutdown()
         if self.dual_daemon is not None:
@@ -1967,1481 +2230,120 @@ class TinyASRCapsuleApp:
         except Exception:
             pass
 
-    # ── 5-Tab Fluent Settings Window ────────────────────────────────────────
-
     def _apply_win11_titlebar(self, win: Any) -> None:
-        """Apply Windows 11 native dark/light title bar & custom app icon."""
+        """Match the Windows title bar and icon to the theme."""
         try:
             ico_path = BASE_DIR / "tinyasr.ico"
             if not ico_path.exists() and getattr(sys, "_MEIPASS", None):
                 ico_path = Path(sys._MEIPASS) / "tinyasr.ico"
             if IS_WINDOWS and ico_path.exists():
-                win.iconbitmap(default=str(ico_path))
+                win.iconbitmap(str(ico_path))
         except Exception:
             pass
         if not IS_WINDOWS:
             return
         try:
             win.update_idletasks()
-            hwnd = ctypes.windll.user32.GetParent(win.winfo_id())
-            if not hwnd:
-                hwnd = win.winfo_id()
-            is_dark = self.cfg.get("theme", "graphite") not in ("paper", "sand")
-            val = ctypes.c_int(1 if is_dark else 0)
-            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(val), ctypes.sizeof(val))
+            hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
+            val = ctypes.c_int(0 if self.cfg.get("theme", "graphite") in ("paper", "sand") else 1)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), 20, ctypes.byref(val), ctypes.sizeof(val))
         except Exception:
             pass
 
-    def _on_settings_mousewheel(self, event: Any) -> None:
-        canvas = self._settings_canvas
-        if not canvas or not canvas.winfo_exists():
+    def _maybe_detect_language(self) -> None:
+        """Once two seconds are buffered, check the spoken language in the background."""
+        if self._lid_state != "waiting" or len(self._lid_buf) < 2 * 32000:
             return
-        if getattr(event, "num", None) == 4:
-            canvas.yview_scroll(-3, "units")
-        elif getattr(event, "num", None) == 5:
-            canvas.yview_scroll(3, "units")
-        elif getattr(event, "delta", 0):
-            step = int(-1 * (event.delta / 120))
-            if step == 0:
-                step = -1 if event.delta > 0 else 1
-            canvas.yview_scroll(step * 3, "units")
+        self._lid_state = "running"
+        sid, pcm, cur = self._session_id, bytes(self._lid_buf), self.cfg["language"]
 
-    def open_settings(self, tab: Optional[str] = None) -> None:
-        if tab:
-            self._settings_tab = tab
-        if self.settings_win is not None and self.settings_win.winfo_exists():
-            self.settings_win.lift()
-            self.settings_win.focus_force()
-            self._render_settings_window()
-            return
-
-        win = self.tk.Toplevel(self.root)
-        win.title(self.t("settings_title"))
-        win.geometry("880x640")
-        win.minsize(720, 520)
-        win.resizable(True, True)
-        win.protocol("WM_DELETE_WINDOW", self._close_settings)
-        self.settings_win = win
-        self._apply_win11_titlebar(win)
-        self._render_settings_window()
-
-    def _close_settings(self) -> None:
-        self._recording_hk_field = None
-        self._settings_canvas = None
-        self._settings_toast_lbl = None
-        self._lang_list_frame = None
-        if self.settings_win is not None:
-            self.settings_win.destroy()
-            self.settings_win = None
-
-    def _render_settings_window(self) -> None:
-        win = self.settings_win
-        if not win or not win.winfo_exists():
-            return
-        for child in win.winfo_children():
-            child.destroy()
-
-        from tkinter import ttk
-        p = self.palette
-        win.title(self.t("settings_title"))
-        win.configure(bg=p["win_bg"])
-        self._apply_win11_titlebar(win)
-
-        # Sleek theme-matched scrollbar style
-        style = ttk.Style(win)
-        try:
-            style.theme_use("clam")
-        except Exception:
-            pass
-        style.configure(
-            "TinyASR.Vertical.TScrollbar",
-            background=p["btn_bg"],
-            troughcolor=p["win_bg"],
-            bordercolor=p["win_bg"],
-            arrowcolor=p["fg_muted"],
-            lightcolor=p["btn_bg"],
-            darkcolor=p["btn_bg"],
-            gripcount=0,
-            width=10,
-        )
-        style.map("TinyASR.Vertical.TScrollbar", background=[("active", p["accent"])])
-
-        shell = self.tk.Frame(win, bg=p["win_bg"])
-        shell.pack(fill="both", expand=True)
-
-        # Clean Left Sidebar Navigation
-        sidebar = self.tk.Frame(shell, bg=p["sidebar_bg"], width=188)
-        sidebar.pack(side="left", fill="y")
-        sidebar.pack_propagate(False)
-
-        self.tk.Label(
-            sidebar, text="TinyASR", font=("Segoe UI Semibold", 13),
-            fg=p["fg"], bg=p["sidebar_bg"], anchor="w", padx=20, pady=20,
-        ).pack(fill="x")
-
-        tabs = [
-            ("home", self.t("tab_home")),
-            ("languages", self.t("tab_languages")),
-            ("tools", self.t("tab_tools")),
-            ("rules", self.t("tab_rules")),
-            ("settings", self.t("tab_settings")),
-        ]
-        for key, label in tabs:
-            active = self._settings_tab == key
-            self.tk.Button(
-                sidebar,
-                text=label,
-                font=("Segoe UI Semibold" if active else "Segoe UI", 9),
-                fg=p["fg"] if active else p["fg_muted"],
-                bg=p["accent_soft"] if active else p["sidebar_bg"],
-                activebackground=p["accent_soft"],
-                activeforeground=p["fg"],
-                bd=0, anchor="w", padx=18, pady=10, cursor="hand2",
-                command=lambda k=key: self._switch_settings_tab(k),
-            ).pack(fill="x", padx=10, pady=3)
-
-        self.tk.Label(
-            sidebar, text=f"v{APP_VERSION} · Offline", font=("Segoe UI", 8),
-            fg=p["fg_subtle"], bg=p["sidebar_bg"], anchor="w", padx=20, pady=16,
-        ).pack(side="bottom", fill="x")
-
-        self.tk.Frame(shell, bg=p["card_border"], width=1).pack(side="left", fill="y")
-
-        # Right main column: scrollable content + inline anchored status toast bar
-        right_col = self.tk.Frame(shell, bg=p["win_bg"])
-        right_col.pack(side="left", fill="both", expand=True)
-
-        self._settings_toast_lbl = self.tk.Label(
-            right_col, text="", font=("Segoe UI Semibold", 9),
-            bg=p["accent_soft"], fg=p["fg"], anchor="w", padx=14, pady=8,
-        )
-
-        scroll_wrap = self.tk.Frame(right_col, bg=p["win_bg"])
-        scroll_wrap.pack(side="top", fill="both", expand=True)
-
-        canvas = self.tk.Canvas(scroll_wrap, bg=p["win_bg"], highlightthickness=0, bd=0)
-        sb = ttk.Scrollbar(scroll_wrap, orient="vertical", command=canvas.yview, style="TinyASR.Vertical.TScrollbar")
-        body_holder = self.tk.Frame(canvas, bg=p["win_bg"])
-
-        body_win_id = canvas.create_window((0, 0), window=body_holder, anchor="nw")
-        body_holder.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.bind("<Configure>", lambda e: canvas.itemconfig(body_win_id, width=max(420, e.width)))
-        canvas.configure(yscrollcommand=sb.set)
-
-        canvas.pack(side="left", fill="both", expand=True)
-        sb.pack(side="right", fill="y", padx=(0, 2), pady=4)
-        self._settings_canvas = canvas
-
-        # Bind MouseWheel globally on this Settings window so scrolling works over EVERY child widget
-        win.bind("<MouseWheel>", self._on_settings_mousewheel)
-        win.bind("<Button-4>", self._on_settings_mousewheel)
-        win.bind("<Button-5>", self._on_settings_mousewheel)
-
-        self._settings_body = self.tk.Frame(body_holder, bg=p["win_bg"])
-        self._settings_body.pack(fill="both", expand=True, padx=24, pady=18)
-        self._render_settings_body()
-
-    def _switch_settings_tab(self, tab_key: str) -> None:
-        self._recording_hk_field = None
-        self._settings_tab = tab_key
-        self._render_settings_window()
-
-    def _render_settings_body(self) -> None:
-        if not hasattr(self, "_settings_body") or not self._settings_body.winfo_exists():
-            return
-        for child in self._settings_body.winfo_children():
-            child.destroy()
-
-        if self._settings_tab == "home":
-            self._build_tab_home(self._settings_body)
-        elif self._settings_tab == "languages":
-            self._build_tab_languages(self._settings_body)
-        elif self._settings_tab == "tools":
-            self._build_tab_dropzone(self._settings_body)
-        elif self._settings_tab == "rules":
-            self._build_tab_memory(self._settings_body)
-        elif self._settings_tab in ("settings", "general"):
-            self._build_tab_general(self._settings_body)
-        elif self._settings_tab == "voice":
-            self._build_tab_voice(self._settings_body)
-        elif self._settings_tab == "auto":
-            self._build_tab_automation(self._settings_body)
-        elif self._settings_tab == "history":
-            self._build_tab_history(self._settings_body)
-
-    def _section_label(self, parent: Any, text: str) -> None:
-        p = self.palette
-        self.tk.Label(
-            parent, text=text.upper(), font=("Segoe UI Semibold", 8), fg=p["fg_subtle"], bg=p["win_bg"], anchor="w"
-        ).pack(fill="x", pady=(6, 4))
-
-    def _card(self, parent: Any) -> Any:
-        p = self.palette
-        frame = self.tk.Frame(
-            parent, bg=p["card_bg"], highlightbackground=p["card_border"], highlightthickness=1, padx=12, pady=8
-        )
-        frame.pack(fill="x", pady=(0, 8))
-        return frame
-
-    def _build_tab_general(self, body: Any) -> None:
-        p = self.palette
-        self._section_label(body, self.t("sec_appearance"))
-        c1 = self._card(body)
-
-        r1 = self.tk.Frame(c1, bg=p["card_bg"])
-        r1.pack(fill="x", pady=4)
-        self.tk.Label(r1, text=self.t("lbl_ui_lang"), font=("Segoe UI", 9), fg=p["fg"], bg=p["card_bg"]).pack(side="left")
-        for code, lbl in (("bn", "বাংলা"), ("en", "English")):
-            active = self.cfg["ui_language"] == code
-            self.tk.Button(
-                r1, text=lbl, font=("Segoe UI Semibold" if active else "Segoe UI", 8),
-                bg=p["accent"] if active else p["btn_bg"], fg="#FFFFFF" if active else p["fg"],
-                bd=0, padx=10, pady=4, cursor="hand2", command=lambda c=code: self._set_ui_lang(c),
-            ).pack(side="right", padx=(6, 0))
-
-        r2 = self.tk.Frame(c1, bg=p["card_bg"])
-        r2.pack(fill="x", pady=4)
-        self.tk.Label(r2, text=self.t("lbl_theme"), font=("Segoe UI", 9), fg=p["fg"], bg=p["card_bg"]).pack(side="left")
-        for th in ("midnight", "sand", "nordic", "paper", "graphite"):
-            active = self.cfg["theme"] == th
-            self.tk.Button(
-                r2, text=THEMES[th]["label"], font=("Segoe UI Semibold" if active else "Segoe UI", 8),
-                bg=p["accent"] if active else p["btn_bg"], fg=p["accent_fg"] if active else p["fg"],
-                bd=0, padx=8, pady=4, cursor="hand2", command=lambda t_=th: self._set_theme(t_),
-            ).pack(side="right", padx=(4, 0))
-
-        self._add_toggle_row(
-            c1,
-            "Auto-sync OS Dark / Light theme",
-            "Automatically switch between Graphite (Dark) and Warm Paper (Light)",
-            bool(self.cfg.get("auto_sync_system_theme", False)),
-            self._toggle_auto_sync_theme,
-        )
-
-        self._section_label(body, self.t("sec_system"))
-        c2 = self._card(body)
-        self._add_toggle_row(c2, self.t("lbl_startup"), self.t("desc_startup"), self.cfg["launch_at_startup"], self._toggle_startup)
-        self._add_toggle_row(c2, self.t("lbl_bg"), self.t("desc_bg"), self.cfg["run_in_background"], lambda v: self._set_cfg("run_in_background", v))
-        self._add_toggle_row(c2, self.t("lbl_edge_snap"), "", self.cfg.get("edge_snap", True), lambda v: self._set_cfg("edge_snap", v))
-        self._add_toggle_row(
-            c2,
-            "Private / Incognito dictation mode",
-            "Pause History, Stats & Clipboard Ring while typing sensitive info",
-            bool(self.cfg.get("incognito_mode", False)),
-            lambda v: self._set_cfg("incognito_mode", v),
-        )
-        self._add_toggle_row(
-            c2,
-            "Mini-Dot floating capsule mode",
-            "Shrink capsule to a compact minimal corner dot",
-            str(self.cfg.get("capsule_mode", "pill")) == "mini_dot",
-            lambda v: self._set_cfg("capsule_mode", "mini_dot" if v else "pill"),
-        )
-        self._add_toggle_row(
-            c2,
-            "App-specific auto-profile switching",
-            "VS Code -> Code, Outlook/Gmail -> Email, WhatsApp/Slack -> Chat",
-            bool(self.cfg.get("app_auto_profile", True)),
-            lambda v: self._set_cfg("app_auto_profile", v),
-        )
-        self._add_toggle_row(
-            c2,
-            "Voice cursor navigation & editing",
-            "Say 'delete last word', 'select all', 'copy all', or 'শেষ শব্দ মুছো'",
-            bool(self.cfg.get("voice_cursor_edit", True)),
-            lambda v: self._set_cfg("voice_cursor_edit", v),
-        )
-        self._add_toggle_row(
-            c2,
-            "Safe Terminal / CLI voice commands",
-            "Types allowlisted commands ('git status', 'run tests') without pressing Enter",
-            bool(self.cfg.get("cli_voice_commands", False)),
-            lambda v: self._set_cfg("cli_voice_commands", v),
-        )
-        self._add_toggle_row(
-            c2,
-            "Enable custom plugins/ folder & mic clipping alerts",
-            "Loads plugins/*.py safely and warns on mic audio clipping",
-            bool(self.cfg.get("plugins_enabled", True)),
-            lambda v: self._set_cfg("plugins_enabled", v),
-        )
-
-        self._section_label(body, self.t("sec_typing"))
-        c3 = self._card(body)
-        rt = self.tk.Frame(c3, bg=p["card_bg"])
-        rt.pack(fill="x", pady=4)
-        self.tk.Label(rt, text=self.t("lbl_typing_mode"), font=("Segoe UI", 9), fg=p["fg"], bg=p["card_bg"]).pack(side="left")
-        for mode, lbl in (("sendinput", self.t("mode_sendinput")), ("clipboard", self.t("mode_clipboard"))):
-            active = self.cfg["typing_mode"] == mode
-            self.tk.Button(
-                rt, text=lbl, font=("Segoe UI Semibold" if active else "Segoe UI", 8),
-                bg=p["accent"] if active else p["btn_bg"], fg="#FFFFFF" if active else p["fg"],
-                bd=0, padx=10, pady=4, cursor="hand2", command=lambda m=mode: self._set_typing_mode(m),
-            ).pack(side="right", padx=(6, 0))
-        self._add_toggle_row(c3, self.t("lbl_auto_space"), "", self.cfg["auto_space"], self._set_auto_space)
-        self._add_toggle_row(c3, self.t("lbl_live_preview"), "", self.cfg["show_live_preview"], lambda v: self._set_cfg("show_live_preview", v))
-
-    def _build_tab_voice(self, body: Any) -> None:
-        p = self.palette
-        self._section_label(body, self.t("sec_dictation"))
-        c1 = self._card(body)
-
-        r1 = self.tk.Frame(c1, bg=p["card_bg"])
-        r1.pack(fill="x", pady=4)
-        self.tk.Label(r1, text=self.t("lbl_dict_mode"), font=("Segoe UI", 9), fg=p["fg"], bg=p["card_bg"]).pack(side="left")
-        for mode, lbl in (("push_to_talk", self.t("dict_ptt")), ("toggle", self.t("dict_toggle"))):
-            active = self.cfg["dictation_mode"] == mode
-            self.tk.Button(
-                r1, text=lbl, font=("Segoe UI Semibold" if active else "Segoe UI", 8),
-                bg=p["accent"] if active else p["btn_bg"], fg="#FFFFFF" if active else p["fg"],
-                bd=0, padx=9, pady=4, cursor="hand2", command=lambda m=mode: self._set_cfg("dictation_mode", m),
-            ).pack(side="right", padx=(6, 0))
-
-        r2 = self.tk.Frame(c1, bg=p["card_bg"])
-        r2.pack(fill="x", pady=4)
-        self.tk.Label(r2, text=self.t("lbl_auto_stop"), font=("Segoe UI", 9), fg=p["fg"], bg=p["card_bg"]).pack(side="left")
-        for sec in (5, 3, 2, 0):
-            active = int(self.cfg.get("auto_stop_silence_s", 0)) == sec
-            self.tk.Button(
-                r2, text=self.t("off") if sec == 0 else f"{sec}s",
-                font=("Segoe UI Semibold" if active else "Segoe UI", 8),
-                bg=p["accent"] if active else p["btn_bg"], fg="#FFFFFF" if active else p["fg"],
-                bd=0, padx=9, pady=4, cursor="hand2", command=lambda s=sec: self._set_cfg("auto_stop_silence_s", s),
-            ).pack(side="right", padx=(5, 0))
-
-        self._add_toggle_row(
-            c1,
-            "Hands-free Auto-Pause mode",
-            "Auto-start on speech and auto-commit after 1.8s silence (zero extra models)",
-            bool(self.cfg.get("hands_free_enabled", False)),
-            lambda v: self._set_cfg("hands_free_enabled", v),
-        )
-        self._add_toggle_row(
-            c1,
-            "Spreadsheet / Form Entry Mode (Excel & Sheets)",
-            "Say 'next cell' (Tab), 'previous cell' (Shift+Tab), 'next row' (Enter), or 'পরের ঘর'",
-            bool(self.cfg.get("spreadsheet_entry_mode", False)),
-            lambda v: self._set_cfg("spreadsheet_entry_mode", v),
-        )
-        self._add_toggle_row(
-            c1,
-            "Require wake word in hands-free mode",
-            "Say 'start typing', 'dictate', or 'টাইপ করো' before speaking",
-            bool(self.cfg.get("hands_free_wake_word", False)),
-            lambda v: self._set_cfg("hands_free_wake_word", v),
-        )
-        self._add_toggle_row(c1, self.t("lbl_sound_cue"), "", self.cfg.get("sound_cue", True), lambda v: self._set_cfg("sound_cue", v))
-
-        rm = self.tk.Frame(c1, bg=p["card_bg"])
-        rm.pack(fill="x", pady=(6, 2))
-        self.tk.Label(rm, text=self.t("lbl_mic"), font=("Segoe UI", 9), fg=p["fg"], bg=p["card_bg"]).pack(side="left")
-        mics = [self.t("mic_default")] + list_input_microphones()
-        cur_mic = self.cfg.get("mic_device", "default")
-        var = self.tk.StringVar(value=self.t("mic_default") if cur_mic == "default" else cur_mic)
-        om = self.tk.OptionMenu(
-            rm, var, *mics,
-            command=lambda val: self._set_cfg("mic_device", "default" if val == self.t("mic_default") else val, False),
-        )
-        om.configure(bg=p["btn_bg"], fg=p["fg"], highlightthickness=0, bd=0, font=("Segoe UI", 8))
-        om.pack(side="right")
-        cal_row = self.tk.Frame(c1, bg=p["card_bg"])
-        cal_row.pack(fill="x", pady=(6, 2))
-        cal_status = self.tk.StringVar(value=f"Hands-free threshold: {self.cfg.get('hands_free_speech_rms', 0.022):.4f}")
-        self.tk.Label(cal_row, textvariable=cal_status, font=("Segoe UI", 8), fg=p["fg_muted"], bg=p["card_bg"], anchor="w").pack(side="left")
-        def _run_cal() -> None:
-            cal_status.set("Stay quiet for 5s... measuring room noise")
-            def _worker() -> None:
-                try:
-                    res = run_live_mic_calibration(duration_s=5.0, device=self.cfg.get("mic_device", "default"))
-                    self.cfg["hands_free_speech_rms"] = res.recommended_threshold
-                    self.cfg["noise_filter"] = res.recommended_noise_filter
-                    self.hands_free.speech_rms_threshold = res.recommended_threshold
-                    save_config(self.cfg, self.runtime_paths.config_path)
-                    self.root.after(0, lambda s=res.summary: cal_status.set(s))
-                except Exception as exc:
-                    self.root.after(0, lambda e=str(exc): cal_status.set(f"Calibration failed: {e}"))
-            threading.Thread(target=_worker, daemon=True).start()
-        self.tk.Button(
-            cal_row, text="Calibrate Mic (5s)", font=("Segoe UI Semibold", 8),
-            bg=p["btn_bg"], fg=p["fg"], bd=0, padx=10, pady=3, cursor="hand2",
-            command=_run_cal,
-        ).pack(side="right")
-
-        self._section_label(body, self.t("sec_shortcuts"))
-        c2 = self._card(body)
-        self.tk.Label(c2, text=self.t("hk_hint"), font=("Segoe UI", 8), fg=p["fg_muted"], bg=p["card_bg"], anchor="w").pack(fill="x", pady=(0, 8))
-        for field, label in (("hotkey", self.t("lbl_hk_dictate")), ("switch_lang_hotkey", self.t("lbl_hk_switch"))):
-            row = self.tk.Frame(c2, bg=p["card_bg"])
-            row.pack(fill="x", pady=5)
-            self.tk.Label(row, text=label, font=("Segoe UI", 9), fg=p["fg"], bg=p["card_bg"]).pack(side="left")
-            is_rec = self._recording_hk_field == field
-            self.tk.Button(
-                row, text=self.t("press_keys") if is_rec else self.cfg[field],
-                font=("Segoe UI Semibold", 9), bg=p["accent"] if is_rec else p["btn_bg"],
-                fg="#FFFFFF" if is_rec else p["fg"], bd=0, padx=14, pady=5, cursor="hand2",
-                command=lambda f=field: self._begin_hotkey_record(f),
-            ).pack(side="right")
-
-    def _build_tab_automation(self, body: Any) -> None:
-        p = self.palette
-        self._section_label(body, "Custom Voice Macros & App Launcher (TinyASR-Only)")
-        cm = self._card(body)
-        self._add_toggle_row(
-            cm,
-            "Enable offline voice macros",
-            "Say 'open calculator', 'open browser', 'lock screen', 'volume up/down', or custom phrases",
-            bool(self.cfg.get("voice_macros_enabled", True)),
-            lambda v: self._set_cfg("voice_macros_enabled", v),
-        )
-        for mc in self.macros.list_macros()[:8]:
-            mrow = self.tk.Frame(cm, bg=p["card_bg"])
-            mrow.pack(fill="x", pady=1)
-            self.tk.Label(mrow, text=f"'{mc.trigger}' -> {mc.target}", font=("Segoe UI", 8), fg=p["fg_muted"], bg=p["card_bg"], anchor="w").pack(side="left")
-            self.tk.Button(
-                mrow, text="Remove", font=("Segoe UI", 7), bg=p["btn_bg"], fg=p["fg_muted"],
-                bd=0, padx=6, pady=1, cursor="hand2",
-                command=lambda tr=mc.trigger: (self.macros.remove_macro(tr), self._render_settings_body()),
-            ).pack(side="right")
-        add_m_row = self.tk.Frame(cm, bg=p["card_bg"])
-        add_m_row.pack(fill="x", pady=(6, 2))
-        m_trig_var = self.tk.StringVar()
-        m_targ_var = self.tk.StringVar()
-        self.tk.Entry(add_m_row, textvariable=m_trig_var, width=16, font=("Segoe UI", 8), bg=p["win_bg"], fg=p["fg"], insertbackground=p["fg"], relief="flat").pack(side="left", padx=(0, 4))
-        self.tk.Entry(add_m_row, textvariable=m_targ_var, width=26, font=("Segoe UI", 8), bg=p["win_bg"], fg=p["fg"], insertbackground=p["fg"], relief="flat").pack(side="left", fill="x", expand=True, padx=(0, 4))
-        def _do_add_macro() -> None:
-            tr, tg = m_trig_var.get().strip(), m_targ_var.get().strip()
-            if tr and tg:
-                atype = "open_url" if tg.startswith(("http://", "https://")) else "open_app"
-                try:
-                    self.macros.add_macro(tr, atype, tg)
-                    self._render_settings_body()
-                except Exception:
-                    pass
-        self.tk.Button(
-            add_m_row, text="+ Add Macro", font=("Segoe UI Semibold", 8),
-            bg=p["accent"], fg="#FFFFFF", bd=0, padx=8, pady=3, cursor="hand2",
-            command=_do_add_macro,
-        ).pack(side="right")
-        self._add_toggle_row(
-            cm,
-            "Smart numbers & currency formatting (EN + BN)",
-            "'পাঁচ হাজার টাকা' -> '৫,০০০ টাকা', 'five hundred dollars' -> '$500'",
-            bool(self.cfg.get("number_formatting", True)),
-            lambda v: self._set_cfg("number_formatting", v),
-        )
-        self._add_toggle_row(
-            cm,
-            "Voice symbols & chat shortcuts",
-            "'check mark' -> '✓', 'arrow right' -> '→', 'smile emoji' -> '😊'",
-            bool(self.cfg.get("voice_symbols_enabled", False)),
-            lambda v: self._set_cfg("voice_symbols_enabled", v),
-        )
-        self._add_toggle_row(
-            cm,
-            "Profanity / sensitive word masking (***)",
-            "Automatically mask sensitive words during meetings or streams",
-            bool(self.cfg.get("profanity_masking", False)),
-            lambda v: self._set_cfg("profanity_masking", v),
-        )
-        self._section_label(body, self.t("sec_smart"))
-        c1 = self._card(body)
-        self._add_toggle_row(c1, self.t("lbl_voice_cmds"), "", self.cfg.get("voice_commands", True), lambda v: self._set_cfg("voice_commands", v))
-        self._add_toggle_row(c1, self.t("lbl_auto_fmt"), "", self.cfg.get("smart_auto_format", True), lambda v: self._set_cfg("smart_auto_format", v))
-        self._add_toggle_row(c1, self.t("lbl_ollama"), "", self.cfg.get("ollama_enabled", False), lambda v: self._set_cfg("ollama_enabled", v))
-
-        if self.cfg.get("ollama_enabled", False):
-            ro = self.tk.Frame(c1, bg=p["card_bg"])
-            ro.pack(fill="x", pady=(4, 2))
-            self.tk.Label(ro, text=self.t("lbl_ollama_model"), font=("Segoe UI", 8), fg=p["fg_muted"], bg=p["card_bg"]).pack(side="left")
-            mod_var = self.tk.StringVar(value=self.cfg.get("ollama_model", "llama3.2:1b"))
-            ent = self.tk.Entry(ro, textvariable=mod_var, bg=p["input_bg"], fg=p["fg"], insertbackground=p["fg"], bd=0, font=("Segoe UI", 9), width=20)
-            ent.pack(side="right", padx=(6, 0), ipady=3)
-            ent.bind("<FocusOut>", lambda e: self._set_cfg("ollama_model", mod_var.get().strip() or "llama3.2:1b", False))
-
-        # Per-App Auto Language Switch
-        self._section_label(body, self.t("sec_per_app"))
-        c2 = self._card(body)
-        self.tk.Label(c2, text=self.t("per_app_hint"), font=("Segoe UI", 8), fg=p["fg_muted"], bg=p["card_bg"], anchor="w").pack(fill="x", pady=(0, 6))
-        add_r = self.tk.Frame(c2, bg=p["card_bg"])
-        add_r.pack(fill="x", pady=(0, 6))
-        app_ent = self.tk.Entry(add_r, bg=p["input_bg"], fg=p["fg"], insertbackground=p["fg"], bd=0, font=("Segoe UI", 9), width=22)
-        app_ent.insert(0, "whatsapp.exe")
-        app_ent.pack(side="left", ipady=3, padx=(0, 6))
-        lang_ent = self.tk.Entry(add_r, bg=p["input_bg"], fg=p["fg"], insertbackground=p["fg"], bd=0, font=("Segoe UI", 9), width=8)
-        lang_ent.insert(0, "bn")
-        lang_ent.pack(side="left", ipady=3, padx=(0, 6))
-        self.tk.Button(
-            add_r, text=self.t("btn_add"), font=("Segoe UI Semibold", 8), bg=p["accent"], fg="#FFFFFF", bd=0, padx=10, pady=3, cursor="hand2",
-            command=lambda: self._add_per_app_rule(app_ent.get(), lang_ent.get()),
-        ).pack(side="left")
-
-        for exe_name, code in list(self.cfg.get("per_app_languages", {}).items()):
-            rr = self.tk.Frame(c2, bg=p["card_bg"])
-            rr.pack(fill="x", pady=2)
-            self.tk.Label(rr, text=f"{exe_name}  ->  {get_pack(code).name} ({code})", font=("Segoe UI", 8), fg=p["fg"], bg=p["card_bg"]).pack(side="left")
-            self.tk.Button(
-                rr, text="x", font=("Segoe UI", 8), bg=p["btn_bg"], fg=p["danger"], bd=0, padx=6, cursor="hand2",
-                command=lambda k=exe_name: self._del_per_app_rule(k),
-            ).pack(side="right")
-
-        # Custom Snippets
-        self._section_label(body, self.t("sec_snippets"))
-        c3 = self._card(body)
-        self.tk.Label(c3, text=self.t("snippets_hint"), font=("Segoe UI", 8), fg=p["fg_muted"], bg=p["card_bg"], anchor="w").pack(fill="x", pady=(0, 6))
-        add_s = self.tk.Frame(c3, bg=p["card_bg"])
-        add_s.pack(fill="x", pady=(0, 6))
-        trig_ent = self.tk.Entry(add_s, bg=p["input_bg"], fg=p["fg"], insertbackground=p["fg"], bd=0, font=("Segoe UI", 9), width=18)
-        trig_ent.insert(0, "next js")
-        trig_ent.pack(side="left", ipady=3, padx=(0, 6))
-        rep_ent = self.tk.Entry(add_s, bg=p["input_bg"], fg=p["fg"], insertbackground=p["fg"], bd=0, font=("Segoe UI", 9), width=20)
-        rep_ent.insert(0, "Next.js")
-        rep_ent.pack(side="left", ipady=3, padx=(0, 6))
-        self.tk.Button(
-            add_s, text=self.t("btn_add"), font=("Segoe UI Semibold", 8), bg=p["accent"], fg="#FFFFFF", bd=0, padx=10, pady=3, cursor="hand2",
-            command=lambda: self._add_snippet(trig_ent.get(), rep_ent.get()),
-        ).pack(side="left")
-
-        for trig, rep in list(self.cfg.get("snippets", {}).items()):
-            rs = self.tk.Frame(c3, bg=p["card_bg"])
-            rs.pack(fill="x", pady=2)
-            self.tk.Label(rs, text=f'"{trig}"  ->  "{rep}"', font=("Segoe UI", 8), fg=p["fg"], bg=p["card_bg"]).pack(side="left")
-            self.tk.Button(
-                rs, text="x", font=("Segoe UI", 8), bg=p["btn_bg"], fg=p["danger"], bd=0, padx=6, cursor="hand2",
-                command=lambda k=trig: self._del_snippet(k),
-            ).pack(side="right")
-
-    def _add_per_app_rule(self, exe: str, code: str) -> None:
-        exe_clean = exe.strip().lower()
-        code_clean = code.strip()
-        if exe_clean and code_clean in PACK_BY_CODE:
-            self.cfg["per_app_languages"][exe_clean] = code_clean
-            save_config(self.cfg, self.runtime_paths.config_path)
-            self._render_settings_body()
-
-    def _del_per_app_rule(self, exe: str) -> None:
-        self.cfg["per_app_languages"].pop(exe, None)
-        save_config(self.cfg, self.runtime_paths.config_path)
-        self._render_settings_body()
-
-    def _add_snippet(self, trig: str, rep: str) -> None:
-        t_clean, r_clean = trig.strip(), rep.strip()
-        if t_clean and r_clean:
-            self.cfg["snippets"][t_clean] = r_clean
-            save_config(self.cfg, self.runtime_paths.config_path)
-            self._render_settings_body()
-
-    def _del_snippet(self, trig: str) -> None:
-        self.cfg["snippets"].pop(trig, None)
-        save_config(self.cfg, self.runtime_paths.config_path)
-        self._render_settings_body()
-
-    def _begin_hotkey_record(self, field: str) -> None:
-        self._recording_hk_field = field
-        self._render_settings_body()
-        if self.settings_win:
-            self.settings_win.bind("<KeyPress>", self._on_hotkey_keypress)
-            self.settings_win.focus_force()
-
-    def _on_hotkey_keypress(self, event: Any) -> None:
-        if not self._recording_hk_field:
-            return
-        if event.keysym == "Escape":
-            self._recording_hk_field = None
-            if self.settings_win:
-                self.settings_win.unbind("<KeyPress>")
-            self._render_settings_body()
-            return
-        formatted = format_tk_key_event(event.keysym, event.state)
-        if not formatted:
-            return
-        field = self._recording_hk_field
-        self._recording_hk_field = None
-        if self.settings_win:
-            self.settings_win.unbind("<KeyPress>")
-        self.cfg[field] = formatted
-        save_config(self.cfg, self.runtime_paths.config_path)
-        self.hotkey_listener.update_hotkeys(self.cfg["hotkey"], self.cfg["switch_lang_hotkey"])
-        self._redraw_capsule()
-        self._render_settings_body()
-
-
-    def _build_tab_memory(self, body: Any) -> None:
-        p = self.palette
-        stats = self.trainer.get_stats()
-
-        # 1. Personal Lexicon (Name, Email, Brand — works in ALL languages)
-        self._section_label(body, "Personal Lexicon (Works Across All Languages)")
-        c1 = self._card(body)
-        self.tk.Label(
-            c1,
-            text="Teach your name, email, or custom spellings once — kept 100% private & never shared.",
-            font=("Segoe UI", 8), fg=p["fg_muted"], bg=p["card_bg"], anchor="w",
-        ).pack(fill="x", pady=(0, 5))
-        r1 = self.tk.Frame(c1, bg=p["card_bg"])
-        r1.pack(fill="x", pady=(0, 5))
-        e_alias = self.tk.Entry(r1, bg=p["input_bg"], fg=p["fg"], insertbackground=p["fg"], bd=0, font=("Segoe UI", 9), width=20)
-        e_alias.insert(0, "my email")
-        e_alias.pack(side="left", ipady=3, padx=(0, 6))
-        e_val = self.tk.Entry(r1, bg=p["input_bg"], fg=p["fg"], insertbackground=p["fg"], bd=0, font=("Segoe UI", 9), width=24)
-        e_val.insert(0, "you@example.com")
-        e_val.pack(side="left", ipady=3, padx=(0, 6))
-        self.tk.Button(
-            r1, text="Teach", font=("Segoe UI Semibold", 8), bg=p["accent"], fg="#FFFFFF", bd=0, padx=10, pady=3, cursor="hand2",
-            command=lambda: self._teach_personal(e_alias.get(), e_val.get()),
-        ).pack(side="left")
-
-        for alias, exact in list(self.memory.personal_lexicon.items())[:5]:
-            rr = self.tk.Frame(c1, bg=p["card_bg"])
-            rr.pack(fill="x", pady=1)
-            self.tk.Label(rr, text=f"{alias}  ->  {exact}", font=("Segoe UI", 8), fg=p["fg"], bg=p["card_bg"]).pack(side="left")
-            self.tk.Button(
-                rr, text="x", font=("Segoe UI", 8), bg=p["btn_bg"], fg=p["danger"], bd=0, padx=6, cursor="hand2",
-                command=lambda a=alias: self._remove_personal(a),
-            ).pack(side="right")
-
-        # 2. Spelling Memory, Dual-Model Bilingual Mode & Local Training
-        self._section_label(body, f"Spelling Memory & Local Training ({stats['corrections']} rules · {stats['samples']} samples)")
-        c2 = self._card(body)
-        self._add_toggle_row(
-            c2, "Experimental Dual-Model Bilingual Mode",
-            f"Run {self.cfg['language'].upper()} + {str(self.cfg.get('secondary_language','bn')).upper()} in parallel (uses ~120 MB RAM)",
-            bool(self.cfg.get("dual_model_enabled", False)),
-            lambda v: self._set_cfg("dual_model_enabled", v),
-        )
-        self._add_toggle_row(
-            c2, "Save local WAV clips for TinyASR fine-tuning",
-            "Stored only in user_data/training/ on your PC (never uploaded)",
-            bool(self.cfg.get("save_training_audio", False)),
-            lambda v: self._set_cfg("save_training_audio", v),
-        )
-        rc = self.tk.Frame(c2, bg=p["card_bg"])
-        rc.pack(fill="x", pady=(4, 4))
-        e_wrong = self.tk.Entry(rc, bg=p["input_bg"], fg=p["fg"], insertbackground=p["fg"], bd=0, font=("Segoe UI", 9), width=20)
-        e_wrong.insert(0, "wrong word")
-        e_wrong.pack(side="left", ipady=3, padx=(0, 6))
-        e_right = self.tk.Entry(rc, bg=p["input_bg"], fg=p["fg"], insertbackground=p["fg"], bd=0, font=("Segoe UI", 9), width=22)
-        e_right.insert(0, "Correct Spelling")
-        e_right.pack(side="left", ipady=3, padx=(0, 6))
-        self.tk.Button(
-            rc, text="Fix & Learn", font=("Segoe UI Semibold", 8), bg=p["accent"], fg="#FFFFFF", bd=0, padx=10, pady=3, cursor="hand2",
-            command=lambda: self._teach_spelling(e_wrong.get(), e_right.get()),
-        ).pack(side="left")
-
-        # 3. Opt-In Community Consent Form
-        self._section_label(body, "Optional GitHub Community Contribution (Opt-In Consent)")
-        c3 = self._card(body)
-        self._add_toggle_row(
-            c3, "I consent to share anonymized spelling/bilingual pairs on GitHub",
-            "Emails, phones & Personal Lexicon are automatically stripped before sharing",
-            bool(self.cfg.get("community_consent_given", False)),
-            lambda v: self._set_cfg("community_consent_given", v),
-        )
-        self.tk.Button(
-            c3,
-            text="Review & Contribute Anonymized Data to GitHub",
-            font=("Segoe UI Semibold", 8),
-            bg=p["accent"] if self.cfg.get("community_consent_given", False) else p["btn_bg"],
-            fg="#FFFFFF" if self.cfg.get("community_consent_given", False) else p["fg_muted"],
-            bd=0, padx=12, pady=5, cursor="hand2",
-            command=self._contribute_to_github,
-        ).pack(anchor="w", pady=(4, 2))
-
-        # 4. 1-Click Auto-Update (GitHub Releases)
-        self._section_label(body, f"1-Click Auto-Update (Current: v{APP_VERSION})")
-        c4 = self._card(body)
-        ru = self.tk.Frame(c4, bg=p["card_bg"])
-        ru.pack(fill="x", pady=2)
-        status_txt = self._update_status or f"Repo: {self.cfg.get('github_repo', GITHUB_REPO)}"
-        self.tk.Label(ru, text=status_txt, font=("Segoe UI", 8), fg=p["fg_muted"], bg=p["card_bg"]).pack(side="left")
-        if self._update_info and self._update_info.update_available and self._update_info.download_url:
-            self.tk.Button(
-                ru, text=f"Install v{self._update_info.latest_version}", font=("Segoe UI Semibold", 8),
-                bg=p["accent"], fg="#FFFFFF", bd=0, padx=10, pady=4, cursor="hand2",
-                command=self._install_update_now,
-            ).pack(side="right", padx=(6, 0))
-        self.tk.Button(
-            ru, text="Check Updates", font=("Segoe UI Semibold", 8),
-            bg=p["btn_bg"], fg=p["fg"], bd=0, padx=10, pady=4, cursor="hand2",
-            command=lambda: threading.Thread(target=self._check_updates_bg, args=(False,), daemon=True).start(),
-        ).pack(side="right")
-
-    def _teach_personal(self, alias: str, val: str) -> None:
-        self.memory.teach_personal_term(alias, val)
-        self._show_toast(f"Learned personal term: {val}")
-        self._render_settings_body()
-
-    def _remove_personal(self, alias: str) -> None:
-        self.memory.remove_personal_term(alias)
-        self._render_settings_body()
-
-    def _teach_spelling(self, wrong: str, right: str) -> None:
-        if wrong.strip() and right.strip():
-            self.trainer.record_training_sample(
-                raw_asr=wrong,
-                corrected_text=right,
-                primary_lang=self.cfg["language"],
-                secondary_lang=self.cfg.get("secondary_language") if self.cfg.get("dual_model_enabled") else None,
-                pcm16_bytes=bytes(self._session_pcm_buf) if self.cfg.get("save_training_audio") else None,
-                save_audio=bool(self.cfg.get("save_training_audio", False)),
-            )
-            self._show_toast(f"Learned spelling: {wrong} -> {right}")
-            self._render_settings_body()
-
-    def _contribute_to_github(self) -> None:
-        if not self.cfg.get("community_consent_given", False):
-            self._show_toast("Please enable the Consent toggle first.", warn=True)
-            return
-        try:
-            self.trainer.open_github_contribution(
-                consent_given=True,
-                repo=str(self.cfg.get("github_repo", GITHUB_REPO)),
-            )
-            self._show_toast("Opened GitHub contribution preview in browser")
-        except Exception as exc:
-            self._show_toast(str(exc), warn=True)
-
-    def _check_updates_bg(self, silent: bool = False) -> None:
-        try:
-            info = check_for_updates(repo=str(self.cfg.get("github_repo", GITHUB_REPO)), current_version=APP_VERSION)
-            self._update_info = info
-            if info.update_available:
-                self._update_status = f"Update available: v{info.latest_version}"
-                self._ui_queue.put(("toast", f"TinyASR v{info.latest_version} available — open Settings to update", False))
-            elif not silent:
-                self._update_status = f"You are up to date (v{APP_VERSION})"
-        except Exception as exc:
-            if not silent:
-                self._update_status = f"Update check failed: {exc}"
-        if not silent:
-            self.root.after(0, self._render_settings_body)
-
-    def _install_update_now(self) -> None:
-        info = self._update_info
-        if not info or not info.download_url:
-            return
-
-        def _worker() -> None:
+        def work() -> None:
             try:
-                extracted = download_and_stage_update(info.download_url)
-                if apply_windows_update_and_restart(extracted, BASE_DIR):
-                    self.root.after(0, self.quit_app)
-                else:
-                    self._ui_queue.put(("toast", f"Update staged at {extracted}", False))
-            except Exception as exc:
-                self._ui_queue.put(("toast", f"Update failed: {exc}", True))
+                found, conf = self.lid_detector.detect_from_pcm(
+                    pcm, allowed_languages=self.cfg.get("pinned_languages", [cur]), fallback_language=cur)
+            except Exception:
+                found, conf = cur, 0.0
+            self._post(lambda: self._language_detected(sid, found if conf >= 0.6 else cur))
 
-        threading.Thread(target=_worker, daemon=True).start()
+        self._bg(work)
 
-    def _build_tab_languages(self, body: Any) -> None:
-        p = self.palette
-        self._section_label(body, self.t("sec_lang_mgr"))
-        self.tk.Label(
-            body, text=self.t("lang_mgr_desc"), font=("Segoe UI", 9),
-            fg=p["fg_muted"], bg=p["win_bg"], anchor="w",
-        ).pack(fill="x", pady=(0, 10))
-
-        # Persistent Live Search Bar (never destroyed while typing!)
-        search_box = self.tk.Frame(body, bg=p["input_bg"], highlightbackground=p["card_border"], highlightthickness=1)
-        search_box.pack(fill="x", pady=(0, 12))
-        self.tk.Label(
-            search_box, text="Search:", font=("Segoe UI", 9),
-            fg=p["fg_muted"], bg=p["input_bg"], padx=10,
-        ).pack(side="left")
-        search_var = self.tk.StringVar(value=self._lang_search_query)
-        s_ent = self.tk.Entry(
-            search_box, textvariable=search_var, bg=p["input_bg"], fg=p["fg"],
-            insertbackground=p["fg"], bd=0, font=("Segoe UI", 9),
-        )
-        s_ent.pack(side="left", fill="x", expand=True, ipady=7, padx=(0, 10))
-        s_ent.bind("<KeyRelease>", lambda e: self._on_lang_search(search_var.get()))
-
-        # Responsive full-width container (uses the main Settings scroll canvas, zero clipping!)
-        outer = self.tk.Frame(body, bg=p["card_bg"], highlightbackground=p["card_border"], highlightthickness=1)
-        outer.pack(fill="both", expand=True)
-        self._lang_list_frame = outer
-        self._populate_lang_rows()
-
-    def _populate_lang_rows(self) -> None:
-        outer = self._lang_list_frame
-        if not outer or not outer.winfo_exists():
+    def _language_detected(self, session_id: int, code: str) -> None:
+        """Switch packs mid-dictation and replay what was already said, so no words are lost."""
+        if session_id != self._session_id or not self._recording or self._lid_state != "running":
             return
-        for child in outer.winfo_children():
-            child.destroy()
-
-        p = self.palette
-        active_code = self.cfg["language"]
-        pinned = set(self.cfg.get("pinned_languages", ["en"]))
-        packs = search_packs(self._lang_search_query)
-        packs.sort(key=lambda pk: (pk.code != active_code, not is_pack_installed(pk.code, self.models_dir), pk.name))
-
-        if not packs:
-            self.tk.Label(
-                outer, text="No matching languages found.", font=("Segoe UI", 9),
-                fg=p["fg_muted"], bg=p["card_bg"], pady=24,
-            ).pack(fill="x")
+        cur = self.cfg["language"]
+        if code == cur or not is_pack_installed(code, self.models_dir):
+            self._lid_state = "done"
+            self._lid_buf.clear()
             return
-
-        for pack in packs:
-            installed = is_pack_installed(pack.code, self.models_dir)
-            downloading = pack.code in self._downloading_codes
-            is_active = pack.code == active_code
-            is_pinned = pack.code in pinned
-
-            row = self.tk.Frame(outer, bg=p["card_bg"], padx=14, pady=9)
-            row.pack(fill="x")
-            self.tk.Frame(outer, bg=p["card_border"], height=1).pack(fill="x", padx=14)
-
-            left = self.tk.Frame(row, bg=p["card_bg"])
-            left.pack(side="left", fill="x", expand=True)
-            title = f"{pack.name}  ({pack.native_name})" if pack.native_name != pack.name else pack.name
-            self.tk.Label(left, text=title, font=("Segoe UI Semibold", 9), fg=p["fg"], bg=p["card_bg"], anchor="w").pack(anchor="w")
-            sub = f"{pack.code} · ~{pack.size_mb:.1f} MB · {self.t('status_active') if is_active else (self.t('status_installed') if installed else 'Offline pack')}"
-            self.tk.Label(left, text=sub, font=("Segoe UI", 8), fg=p["accent"] if is_active else p["fg_muted"], bg=p["card_bg"], anchor="w").pack(anchor="w")
-
-            right = self.tk.Frame(row, bg=p["card_bg"])
-            right.pack(side="right", padx=(12, 0))
-
-            if downloading:
-                self.tk.Label(right, text=self.t("btn_downloading"), font=("Segoe UI", 8), fg=p["accent"], bg=p["card_bg"]).pack(side="right")
-            elif installed:
-                if not is_active:
-                    self.tk.Button(
-                        right, text=self.t("btn_delete"), font=("Segoe UI", 8), bg=p["btn_bg"], fg=p["danger"],
-                        bd=0, padx=10, pady=4, cursor="hand2", command=lambda c=pack.code: self._delete_pack(c),
-                    ).pack(side="right", padx=(6, 0))
-                    self.tk.Button(
-                        right, text=self.t("btn_activate"), font=("Segoe UI Semibold", 8), bg=p["accent"], fg="#FFFFFF",
-                        bd=0, padx=12, pady=4, cursor="hand2", command=lambda c=pack.code: self._activate_from_settings(c),
-                    ).pack(side="right", padx=(6, 0))
-                self.tk.Button(
-                    right, text=self.t("btn_pinned") if is_pinned else self.t("btn_pin"), font=("Segoe UI", 8),
-                    bg=p["accent_soft"] if is_pinned else p["btn_bg"], fg=p["accent"] if is_pinned else p["fg_muted"],
-                    bd=0, padx=10, pady=4, cursor="hand2", command=lambda c=pack.code: self._toggle_pin(c),
-                ).pack(side="right", padx=(6, 0))
-            else:
-                self.tk.Button(
-                    right, text=self.t("btn_download"), font=("Segoe UI Semibold", 8), bg=p["btn_bg"], fg=p["fg"],
-                    bd=0, padx=12, pady=4, cursor="hand2", command=lambda c=pack.code: self._download_pack(c),
-                ).pack(side="right")
-
-    def _on_lang_search(self, query: str) -> None:
-        self._lang_search_query = query
-        self._populate_lang_rows()
-
-    def _download_pack(self, code: str) -> None:
-        if code in self._downloading_codes:
-            return
-        self._downloading_codes.add(code)
-        self._render_settings_body()
-
-        def _worker() -> None:
-            try:
-                ensure_pack_downloaded(code, self.models_dir)
-                self._ui_queue.put(("download_done", code, True, ""))
-            except Exception as exc:
-                self._ui_queue.put(("download_done", code, False, str(exc)))
-
-        threading.Thread(target=_worker, daemon=True).start()
-
-    def _delete_pack(self, code: str) -> None:
-        protected = set(self.cfg.get("pinned_languages", [])) | {self.cfg["language"]}
-        protected.discard(code)
-        delete_pack_files(code, self.models_dir, protected_codes=protected)
-        if code in self.cfg["pinned_languages"] and len(self.cfg["pinned_languages"]) > 1:
-            self.cfg["pinned_languages"].remove(code)
-            save_config(self.cfg, self.runtime_paths.config_path)
-        self._render_settings_body()
-
-    def _toggle_pin(self, code: str) -> None:
-        pinned = list(self.cfg.get("pinned_languages", ["en"]))
-        if code in pinned:
-            if len(pinned) > 1 and code != self.cfg["language"]:
-                pinned.remove(code)
-        else:
-            pinned.append(code)
-        self.cfg["pinned_languages"] = pinned
-        save_config(self.cfg, self.runtime_paths.config_path)
-        self._render_settings_body()
-
-    def _activate_from_settings(self, code: str) -> None:
-        self.set_active_language(code)
-        self._render_settings_body()
-
-    def _build_tab_history(self, body: Any) -> None:
-        p = self.palette
-        hdr = self.tk.Frame(body, bg=p["win_bg"])
-        hdr.pack(fill="x", pady=(6, 6))
-        self.tk.Label(hdr, text=self.t("sec_history").upper(), font=("Segoe UI Semibold", 8), fg=p["fg_subtle"], bg=p["win_bg"]).pack(side="left")
-        if self._history:
-            self.tk.Button(
-                hdr, text=self.t("btn_clear"), font=("Segoe UI", 8), bg=p["btn_bg"], fg=p["fg_muted"],
-                bd=0, padx=8, pady=2, cursor="hand2", command=self._clear_history,
-            ).pack(side="right")
-
-        self.tk.Label(body, text=self.t("history_desc"), font=("Segoe UI", 8), fg=p["fg_muted"], bg=p["win_bg"], anchor="w").pack(fill="x", pady=(0, 8))
-
-        if not self._history:
-            card = self._card(body)
-            self.tk.Label(card, text=self.t("history_empty"), font=("Segoe UI", 9), fg=p["fg_muted"], bg=p["card_bg"], pady=24).pack()
-            return
-
-        for item in list(self._history):
-            card = self._card(body)
-            top = self.tk.Frame(card, bg=p["card_bg"])
-            top.pack(fill="x")
-            self.tk.Label(top, text=f"{item['lang']} · {item['time']}", font=("Segoe UI Semibold", 8), fg=p["accent"], bg=p["card_bg"]).pack(side="left")
-            self.tk.Button(
-                top, text=self.t("btn_copy"), font=("Segoe UI", 8), bg=p["btn_bg"], fg=p["fg"],
-                bd=0, padx=8, pady=2, cursor="hand2", command=lambda txt=item["text"]: self._copy_history_item(txt),
-            ).pack(side="right")
-            self.tk.Label(card, text=item["text"], font=("Segoe UI", 9), fg=p["fg"], bg=p["card_bg"], anchor="w", justify="left", wraplength=510).pack(fill="x", pady=(4, 0))
-
-    def _copy_history_item(self, text: str) -> None:
-        self.typer.copy_only(text)
-        self._show_toast(self.t("toast_copied"))
-
-    def _clear_history(self) -> None:
-        self._history.clear()
-        self._render_settings_body()
-
-    # ── Settings Helpers ────────────────────────────────────────────────────
-
-    def _add_toggle_row(self, parent: Any, title: str, desc: str, value: bool, on_change: Callable[[bool], None]) -> None:
-        p = self.palette
-        row = self.tk.Frame(parent, bg=p["card_bg"])
-        row.pack(fill="x", pady=4)
-        left = self.tk.Frame(row, bg=p["card_bg"])
-        left.pack(side="left", fill="x", expand=True)
-        self.tk.Label(left, text=title, font=("Segoe UI", 9), fg=p["fg"], bg=p["card_bg"], anchor="w").pack(anchor="w")
-        if desc:
-            self.tk.Label(left, text=desc, font=("Segoe UI", 8), fg=p["fg_muted"], bg=p["card_bg"], anchor="w").pack(anchor="w")
-        self.tk.Button(
-            row, text="ON" if value else "OFF", font=("Segoe UI Semibold", 8),
-            bg=p["accent"] if value else p["btn_bg"], fg="#FFFFFF" if value else p["fg_muted"],
-            bd=0, width=5, pady=3, cursor="hand2", command=lambda: on_change(not value),
-        ).pack(side="right")
-
-    def _set_cfg(self, key: str, value: Any, redraw_settings: bool = True) -> None:
-        self.cfg[key] = value
-        save_config(self.cfg, self.runtime_paths.config_path)
-        if redraw_settings:
-            self._render_settings_body()
-
-    def _set_ui_lang(self, code: str) -> None:
-        self.cfg["ui_language"] = code
-        save_config(self.cfg, self.runtime_paths.config_path)
-        self._redraw_capsule()
-        self._render_settings_window()
-
-    def _toggle_auto_sync_theme(self, enabled: bool) -> None:
-        self.cfg["auto_sync_system_theme"] = bool(enabled)
-        if enabled:
-            synced = resolve_synced_theme(self.cfg.get("theme", "graphite"), True)
-            self.cfg["theme"] = synced
-            self.palette = THEMES.get(synced, THEMES["graphite"])
-            self._apply_theme_colors()
-        save_config(self.cfg, self.runtime_paths.config_path)
-        self._render_settings_body()
-
-    def _set_theme(self, theme: str) -> None:
-        self.cfg["theme"] = theme
-        save_config(self.cfg, self.runtime_paths.config_path)
-        self._apply_theme_colors()
-        self._redraw_capsule()
-        self._render_settings_window()
-
-    def _toggle_startup(self, enabled: bool) -> None:
-        if set_startup_enabled(enabled, BASE_DIR):
-            self.cfg["launch_at_startup"] = enabled
-            save_config(self.cfg, self.runtime_paths.config_path)
-        self._render_settings_body()
-
-    def _set_typing_mode(self, mode: str) -> None:
-        self.cfg["typing_mode"] = mode
-        self.typer.mode = mode
-        save_config(self.cfg, self.runtime_paths.config_path)
-        self._render_settings_body()
-
-    def _set_auto_space(self, enabled: bool) -> None:
-        self.cfg["auto_space"] = enabled
-        self.typer.auto_space = enabled
-        save_config(self.cfg, self.runtime_paths.config_path)
-        self._render_settings_body()
-
-    def _build_tab_home(self, parent: Any) -> None:
-        p = self.palette
-        self.tk.Label(
-            parent, text="Welcome — What You Can Do Here",
-            font=("Segoe UI Semibold", 12), fg=p["fg"], bg=p["win_bg"], anchor="w",
-        ).pack(fill="x", pady=(0, 4))
-        self.tk.Label(
-            parent,
-            text="Everything runs 100% offline on your CPU. Pick any feature below — no manual needed.",
-            font=("Segoe UI", 9), fg=p["fg_muted"], bg=p["win_bg"], anchor="w",
-        ).pack(fill="x", pady=(0, 12))
-
-        cards = [
-            (
-                f"1. Dictate Anywhere ({self.cfg.get('hotkey', 'Alt+V')})",
-                "Click any chat, browser, or editor and speak. Never steals cursor focus.",
-                "Voice & Shortcuts",
-                "settings",
-            ),
-            (
-                "2. Voice Notes & .SRT Subtitles",
-                "Drop WhatsApp .ogg, .mp3, or .wav files to transcribe offline or export .SRT/.VTT.",
-                "Open Drop-Zone",
-                "tools",
-            ),
-            (
-                "3. Live Meeting Captions (.md / .srt)",
-                "Capture Zoom, Meet, or YouTube audio locally via Loopback and save notes.",
-                "Toggle Captions",
-                "__meeting__",
-            ),
-            (
-                "4. Languages, Spelling & Smart Rules",
-                "Switch across 74 languages, auto-detect with TinyLID, or teach custom names & snippets.",
-                "Manage Languages",
-                "languages",
-            ),
-        ]
-
-        for title, desc, btn_text, target in cards:
-            card = self.tk.Frame(parent, bg=p["card_bg"], padx=14, pady=10, highlightbackground=p["card_border"], highlightthickness=1)
-            card.pack(fill="x", pady=(0, 8))
-            left = self.tk.Frame(card, bg=p["card_bg"])
-            left.pack(side="left", fill="x", expand=True)
-            self.tk.Label(left, text=title, font=("Segoe UI Semibold", 9), fg=p["fg"], bg=p["card_bg"], anchor="w").pack(fill="x")
-            self.tk.Label(left, text=desc, font=("Segoe UI", 8), fg=p["fg_muted"], bg=p["card_bg"], anchor="w", wraplength=340, justify="left").pack(fill="x", pady=(2, 0))
-            cmd = self.toggle_meeting_captions if target == "__meeting__" else (lambda t=target: self._switch_settings_tab(t))
-            self.tk.Button(
-                card, text=btn_text, font=("Segoe UI Semibold", 8), fg=p["fg"], bg=p["accent_soft"],
-                bd=0, padx=10, pady=6, cursor="hand2", command=cmd,
-            ).pack(side="right", padx=(10, 0))
-
-        # 100% Local Speed & Time-Saved Stats Strip
-        if getattr(self, "_update_info", None) and getattr(self._update_info, "update_available", False):
-            ub = self.tk.Frame(parent, bg=p["btn_bg"], padx=10, pady=8)
-            ub.pack(fill="x", pady=(0, 8))
-            ver_tag = getattr(self._update_info, "latest_version", "New version")
-            rel_url = getattr(self._update_info, "release_url", "")
-            self.tk.Label(
-                ub, text=f"Update available: {ver_tag}", font=("Segoe UI Semibold", 9),
-                fg=p["accent"], bg=p["btn_bg"], anchor="w",
-            ).pack(side="left")
-            if rel_url:
-                import webbrowser as _wb
-                self.tk.Button(
-                    ub, text="Download", font=("Segoe UI Semibold", 8),
-                    bg=p["accent"], fg="#FFFFFF", bd=0, padx=10, pady=3, cursor="hand2",
-                    command=lambda u=rel_url: _wb.open(u),
-                ).pack(side="right")
-
-        tour_row = self.tk.Frame(parent, bg=p["win_bg"])
-        tour_row.pack(fill="x", pady=(0, 8))
-        self.tk.Button(
-            tour_row, text="Quick Feature Tour (5 Sections)", font=("Segoe UI Semibold", 8),
-            bg=p["btn_bg"], fg=p["fg"], bd=0, padx=10, pady=4, cursor="hand2",
-            command=self.open_quick_tour,
-        ).pack(side="right")
-        cur_ws = self.workspace_profiles.active_profile().name
-        for wp in self.workspace_profiles.list_profiles()[:3]:
-            act_wp = wp.name == cur_ws
-            self.tk.Button(
-                tour_row, text=f"Profile: {wp.name}", font=("Segoe UI Semibold" if act_wp else "Segoe UI", 8),
-                bg=p["accent"] if act_wp else p["btn_bg"], fg="#FFFFFF" if act_wp else p["fg"],
-                bd=0, padx=8, pady=4, cursor="hand2",
-                command=lambda n_=wp.name: (self.workspace_profiles.switch_profile(n_), self._set_cfg("workspace_profile", n_)),
-            ).pack(side="left", padx=(0, 6))
-
-        sup_card = self._card(parent)
-        self.tk.Label(
-            sup_card, text="Support Free Open-Source Development (Optional)",
-            font=("Segoe UI Semibold", 9), fg=p["fg"], bg=p["card_bg"], anchor="w",
-        ).pack(fill="x", pady=(0, 4))
-        self.tk.Label(
-            sup_card, text="TinyASR Voice Typer is 100% free & offline. If it saves you time, you can support the developer:",
-            font=("Segoe UI", 8), fg=p["fg_muted"], bg=p["card_bg"], anchor="w", wraplength=450, justify="left",
-        ).pack(fill="x", pady=(0, 6))
-        sup_btns = self.tk.Frame(sup_card, bg=p["card_bg"])
-        sup_btns.pack(fill="x")
-        import webbrowser as _wb_sup
-        patreon_url = str(self.cfg.get("donate_patreon_url", "")).strip()
-        sol_addr = str(self.cfg.get("donate_solana_usdt_usdc", "")).strip()
-        if patreon_url and "YOUR_PATREON" not in patreon_url:
-            self.tk.Button(
-                sup_btns, text="Support on Patreon", font=("Segoe UI Semibold", 8),
-                bg=p["accent"], fg="#FFFFFF", bd=0, padx=10, pady=4, cursor="hand2",
-                command=lambda u=patreon_url: _wb_sup.open(u),
-            ).pack(side="left", padx=(0, 6))
-        if sol_addr:
-            _copy_btn_ref = [None]
-            def _copy_sol(a=sol_addr):
-                try:
-                    self.root.clipboard_clear()
-                    self.root.clipboard_append(a)
-                    self.root.update()
-                    if _copy_btn_ref[0] is not None:
-                        _copy_btn_ref[0].config(text="Copied Solana Address!")
-                        self.root.after(2200, lambda: _copy_btn_ref[0].config(text="Copy USDT / USDC (Solana)"))
-                except Exception:
-                    pass
-            _copy_btn_ref[0] = self.tk.Button(
-                sup_btns, text="Copy USDT / USDC (Solana)", font=("Segoe UI Semibold", 8),
-                bg=p["accent"] if not (patreon_url and "YOUR_PATREON" not in patreon_url) else p["btn_bg"],
-                fg="#FFFFFF" if not (patreon_url and "YOUR_PATREON" not in patreon_url) else p["fg"],
-                bd=0, padx=10, pady=4, cursor="hand2",
-                command=_copy_sol,
-            )
-            _copy_btn_ref[0].pack(side="left", padx=(0, 6))
-            self.tk.Label(
-                sup_card,
-                text=f"Solana USDT/USDC: {sol_addr} · Solana network only (Min $1.00)",
-                font=("Consolas", 7), fg=p["fg_subtle"], bg=p["card_bg"], anchor="w", wraplength=450, justify="left",
-            ).pack(fill="x", pady=(5, 0))
-
-        snap = self.stats.snapshot()
-        stats_card = self.tk.Frame(parent, bg=p["card_bg"], padx=14, pady=9, highlightbackground=p["card_border"], highlightthickness=1)
-        stats_card.pack(fill="x", pady=(2, 6))
-        stats_line = f"Local Stats (100% Offline) · {snap.total_words:,} words dictated · {snap.minutes_saved:.1f} min saved vs keyboard"
-        if snap.avg_wpm > 0:
-            stats_line += f" · ~{snap.avg_wpm} WPM"
-        self.tk.Label(stats_card, text=stats_line, font=("Segoe UI Semibold", 8), fg=p["fg"], bg=p["card_bg"], anchor="w").pack(fill="x")
-
-        # Compact live status strip
-        status_txt = (
-            f"Active: {self.cfg.get('language', 'en').upper()}  ·  "
-            f"Profile: {str(self.cfg.get('dictation_profile', 'chat')).capitalize()}  ·  "
-            f"Noise Filter: {str(self.cfg.get('noise_filter', 'balanced')).capitalize()}  ·  100% Offline"
-        )
-        self.tk.Label(parent, text=status_txt, font=("Segoe UI", 8), fg=p["fg_subtle"], bg=p["win_bg"], anchor="w").pack(fill="x", pady=(6, 0))
-
-    def _build_tab_dropzone(self, parent: Any) -> None:
-        from tkinter import filedialog
-
-        p = self.palette
-        self._section_label(parent, "Clipboard Ring & Pinned Templates (1-Click Paste)")
-        cc = self._card(parent)
-        pinned = self.clipboard_ring.pinned_templates()
-        recent = self.clipboard_ring.recent_items()[:5]
-        info_txt = (
-            f"Pinned templates: {len(pinned)}  |  Recent dictations: {len(recent)} "
-            "(Say 'paste template <name>' to insert by voice)"
-        )
-        self.tk.Label(cc, text=info_txt, font=("Segoe UI", 8), fg=p["fg_muted"], bg=p["card_bg"], anchor="w").pack(fill="x", pady=(0, 6))
-        for tpl in pinned[:6]:
-            row = self.tk.Frame(cc, bg=p["card_bg"])
-            row.pack(fill="x", pady=2)
-            self.tk.Label(row, text=f"[{tpl.name}] {tpl.text[:44]}", font=("Segoe UI", 8), fg=p["fg"], bg=p["card_bg"], anchor="w").pack(side="left")
-            self.tk.Button(
-                row, text="Delete", font=("Segoe UI", 8), bg=p["btn_bg"], fg=p["fg_muted"],
-                bd=0, padx=6, pady=2, cursor="hand2",
-                command=lambda n_=tpl.name: (self.clipboard_ring.unpin_template(n_), self._render_settings_body()),
-            ).pack(side="right", padx=(4, 0))
-            self.tk.Button(
-                row, text="Paste", font=("Segoe UI Semibold", 8), bg=p["btn_bg"], fg=p["fg"],
-                bd=0, padx=8, pady=2, cursor="hand2",
-                command=lambda t_=tpl.text: self.typer.type_text(t_),
-            ).pack(side="right")
-        add_t_row = self.tk.Frame(cc, bg=p["card_bg"])
-        add_t_row.pack(fill="x", pady=(6, 2))
-        t_name_var = self.tk.StringVar()
-        t_text_var = self.tk.StringVar()
-        self.tk.Entry(add_t_row, textvariable=t_name_var, width=12, font=("Segoe UI", 8), bg=p["win_bg"], fg=p["fg"], insertbackground=p["fg"], relief="flat").pack(side="left", padx=(0, 4))
-        self.tk.Entry(add_t_row, textvariable=t_text_var, width=28, font=("Segoe UI", 8), bg=p["win_bg"], fg=p["fg"], insertbackground=p["fg"], relief="flat").pack(side="left", fill="x", expand=True, padx=(0, 4))
-        def _do_pin_tpl() -> None:
-            nm, tx = t_name_var.get().strip(), t_text_var.get().strip()
-            if nm and tx:
-                self.clipboard_ring.pin_template(nm, tx)
-                self._render_settings_body()
-        self.tk.Button(
-            add_t_row, text="+ Pin Template", font=("Segoe UI Semibold", 8),
-            bg=p["accent"], fg="#FFFFFF", bd=0, padx=8, pady=3, cursor="hand2",
-            command=_do_pin_tpl,
-        ).pack(side="right")
-        self.tk.Label(
-            parent, text="Voice Note & Audio Drop-Zone (100% Offline)",
-            font=("Segoe UI Semibold", 11), fg=p["fg"], bg=p["win_bg"], anchor="w",
-        ).pack(fill="x", pady=(0, 6))
-        self.tk.Label(
-            parent,
-            text="Transcribe WhatsApp .ogg/.opus voice notes, .mp3, .wav, .m4a, or .flac files locally.",
-            font=("Segoe UI", 9), fg=p["fg_muted"], bg=p["win_bg"], anchor="w", wraplength=480,
-        ).pack(fill="x", pady=(0, 12))
-
-        status_var = self.tk.StringVar(value="Ready — choose an audio file to transcribe offline.")
-        out_box = self.tk.Text(
-            parent, height=9, font=("Segoe UI", 9), fg=p["fg"], bg=p["card_bg"],
-            insertbackground=p["fg"], relief="flat", bd=1, wrap="word", padx=10, pady=8,
-        )
-        def _export_action_summary() -> None:
-            txt = out_box.get("1.0", "end").strip()
-            if not txt:
-                status_var.set("Transcribe an audio file first to generate a Markdown action-item summary.")
-                return
-            summary = summarize_transcript(txt, title="Voice Note Action Summary")
-            save_p = filedialog.asksaveasfilename(defaultextension=".md", filetypes=[("Markdown", "*.md")], initialfile="meeting_summary.md")
-            if save_p:
-                Path(save_p).write_text(summary.markdown, encoding="utf-8")
-                status_var.set(f"Saved summary ({len(summary.action_items)} action items) to {Path(save_p).name}")
-        sum_row = self.tk.Frame(parent, bg=p["win_bg"])
-        sum_row.pack(fill="x", pady=(0, 6))
-        self.tk.Button(
-            sum_row, text="Export Action-Item Summary (.md)", font=("Segoe UI Semibold", 8),
-            bg=p["btn_bg"], fg=p["fg"], bd=0, padx=10, pady=4, cursor="hand2",
-            command=_export_action_summary,
-        ).pack(side="right")
-
-        def _pick_and_transcribe() -> None:
-            exts = " ".join(f"*{e}" for e in sorted(SUPPORTED_AUDIO_EXTENSIONS))
-            fp = filedialog.askopenfilename(
-                title="Select Audio / Voice Note",
-                filetypes=[("Audio Files", exts), ("All Files", "*.*")],
-            )
-            if not fp:
-                return
-            status_var.set(f"Transcribing {Path(fp).name}...")
-
-            def _worker() -> None:
-                try:
-                    res = transcribe_audio_file(
-                        audio_path=Path(fp),
-                        models_dir=self.models_dir,
-                        language=self.cfg.get("language", "en"),
-                        auto_detect_lid=bool(self.cfg.get("auto_detect_language_lid", False)),
-                        allowed_languages=self.cfg.get("pinned_languages", ["en"]),
-                        snippets=self.cfg.get("snippets", {}),
-                        smart_auto_format=bool(self.cfg.get("smart_auto_format", True)),
-                        memory=self.memory,
-                        progress_cb=lambda m: self.root.after(0, lambda msg=m: status_var.set(msg)),
-                    )
-                    def _done() -> None:
-                        out_box.delete("1.0", "end")
-                        out_box.insert("1.0", res.final_text or "(No speech detected)")
-                        status_var.set(f"Done — {res.detected_language.upper()} · {res.duration_seconds}s")
-                    self.root.after(0, _done)
-                except Exception as exc:
-                    self.root.after(0, lambda e=str(exc): status_var.set(f"Error: {e}"))
-
-            threading.Thread(target=_worker, daemon=True).start()
-
-        btn_row = self.tk.Frame(parent, bg=p["win_bg"])
-        btn_row.pack(fill="x", pady=(0, 10))
-        self.tk.Button(
-            btn_row, text="Choose Audio File...", font=("Segoe UI Semibold", 9),
-            fg=p["fg"], bg=p["accent_soft"], bd=0, padx=14, pady=7, cursor="hand2",
-            command=_pick_and_transcribe,
-        ).pack(side="left")
-        self.tk.Button(
-            btn_row, text="Copy Transcript", font=("Segoe UI", 9),
-            fg=p["fg_muted"], bg=p["card_bg"], bd=0, padx=12, pady=7, cursor="hand2",
-            command=lambda: self.typer.copy_only(out_box.get("1.0", "end").strip()),
-        ).pack(side="left", padx=(8, 0))
-
-        # TinyLID quick toggle & download
-        lid_row = self.tk.Frame(parent, bg=p["card_bg"], padx=10, pady=8)
-        lid_row.pack(fill="x", pady=(0, 10))
-        lid_ready = is_tinylid_installed(self.models_dir)
-        lid_lbl = "TinyLID Auto Language Detect: Ready" if lid_ready else "TinyLID (~3.9 MB): Not downloaded"
-        self.tk.Label(lid_row, text=lid_lbl, font=("Segoe UI", 9), fg=p["fg"], bg=p["card_bg"]).pack(side="left")
-        if not lid_ready:
-            def _dl_lid() -> None:
-                status_var.set("Downloading TinyLID (tinylid.bin.gz ~3.9 MB)...")
-                def _w() -> None:
-                    try:
-                        ensure_tinylid_downloaded(
-                            self.models_dir,
-                            progress_cb=lambda m: self.root.after(0, lambda msg=m: status_var.set(msg)),
-                        )
-                        self.cfg["auto_detect_language_lid"] = True
-                        save_config(self.cfg, self.runtime_paths.config_path)
-                        self.root.after(0, self._render_settings_body)
-                    except Exception as exc:
-                        self.root.after(0, lambda e=str(exc): status_var.set(f"Error: {e}"))
-                threading.Thread(target=_w, daemon=True).start()
-            self.tk.Button(
-                lid_row, text="Download TinyLID", font=("Segoe UI Semibold", 8),
-                fg=p["fg"], bg=p["accent_soft"], bd=0, padx=10, pady=4, cursor="hand2",
-                command=_dl_lid,
-            ).pack(side="right")
-
-        self.tk.Label(parent, textvariable=status_var, font=("Segoe UI", 8), fg=p["fg_subtle"], bg=p["win_bg"], anchor="w").pack(fill="x", pady=(0, 6))
-        out_box.pack(fill="both", expand=True)
-
-    def _run_live_lid_switch(self, preroll_pcm: bytes) -> None:
-        """Detect spoken language from the opening 1.2s pre-roll buffer and auto-switch cleanly."""
         try:
-            pinned = self.cfg.get("pinned_languages", ["en"])
-            cur_lang = self.cfg.get("language", "en")
-            detected, conf = self.lid_detector.detect_from_pcm(
-                preroll_pcm, allowed_languages=pinned, fallback_language=cur_lang
-            )
-            if detected and detected != cur_lang and conf >= 0.60 and self._recording:
-                self.cfg["language"] = detected
-                save_config(self.cfg, self.runtime_paths.config_path)
-                self.root.after(0, lambda d=detected: self._show_toast(f"TinyLID → {d.upper()}", duration_ms=1600))
-                if self.warm_daemon is not None:
-                    self.warm_daemon.stop_session(flush=False)
-                    self.warm_daemon.start_session(
-                        lang_code=detected,
-                        on_ready=lambda: None,
-                        on_partial=lambda txt: self._ui_queue.put(("partial", txt)),
-                        on_commit=lambda txt: self._ui_queue.put(("commit", txt, detected)),
-                        on_error=lambda msg: self._ui_queue.put(("error", msg)),
-                    )
-                    # Replay the opening 1.2s pre-roll audio so zero opening words are lost
-                    self.warm_daemon.feed_pcm16(preroll_pcm)
-        except Exception:
-            pass
-
-    def open_quick_tour(self) -> None:
-        """Show skippable 5-section Quick Feature Tour modal."""
-        p = self.palette
-        steps = get_tour_steps(self.cfg.get("ui_language", "en"))
-        idx = [0]
-        win = self.tk.Toplevel(self.root)
-        win.title("TinyASR Quick Feature Tour")
-        win.geometry("480x320")
-        win.configure(bg=p["win_bg"])
-        win.attributes("-topmost", True)
-
-        hdr = self.tk.Label(win, text="", font=("Segoe UI Semibold", 11), fg=p["fg"], bg=p["win_bg"], anchor="w")
-        hdr.pack(fill="x", padx=20, pady=(18, 6))
-        body = self.tk.Label(win, text="", font=("Segoe UI", 9), fg=p["fg_muted"], bg=p["win_bg"], anchor="w", justify="left", wraplength=440)
-        body.pack(fill="x", padx=20, pady=(0, 10))
-        bullets = self.tk.Label(win, text="", font=("Segoe UI", 9), fg=p["fg"], bg=p["card_bg"], anchor="w", justify="left", wraplength=420, padx=12, pady=10)
-        bullets.pack(fill="x", padx=20, pady=(0, 14))
-
-        nav = self.tk.Frame(win, bg=p["win_bg"])
-        nav.pack(fill="x", padx=20, pady=(0, 16))
-        prog = self.tk.Label(nav, text="", font=("Segoe UI", 8), fg=p["fg_muted"], bg=p["win_bg"])
-        prog.pack(side="left")
-
-        def _finish() -> None:
-            self.cfg["tour_completed"] = True
-            save_config(self.cfg, self.runtime_paths.config_path)
-            win.destroy()
-
-        btn_next = self.tk.Button(nav, text="Next", font=("Segoe UI Semibold", 9), bg=p["accent"], fg="#FFFFFF", bd=0, padx=14, pady=5, cursor="hand2")
-        btn_next.pack(side="right", padx=(6, 0))
-        btn_back = self.tk.Button(nav, text="Back", font=("Segoe UI", 9), bg=p["btn_bg"], fg=p["fg"], bd=0, padx=12, pady=5, cursor="hand2")
-        btn_back.pack(side="right", padx=(6, 0))
-        self.tk.Button(nav, text="Skip Tour", font=("Segoe UI", 8), bg=p["win_bg"], fg=p["fg_muted"], bd=0, padx=8, pady=5, cursor="hand2", command=_finish).pack(side="right")
-
-        def _render() -> None:
-            st = steps[idx[0]]
-            hdr.configure(text=st["title"])
-            body.configure(text=st["body"])
-            bullets.configure(text="\n".join(f"- {h}" for h in st["highlights"]))
-            prog.configure(text=f"Step {idx[0] + 1} of {len(steps)}")
-            btn_back.configure(state="normal" if idx[0] > 0 else "disabled")
-            btn_next.configure(text="Finish" if idx[0] == len(steps) - 1 else "Next")
-
-        def _go_next() -> None:
-            if idx[0] >= len(steps) - 1:
-                _finish()
-            else:
-                idx[0] += 1
-                _render()
-
-        def _go_back() -> None:
-            if idx[0] > 0:
-                idx[0] -= 1
-                _render()
-
-        btn_next.configure(command=_go_next)
-        btn_back.configure(command=_go_back)
-        _render()
-
-    def export_settings_backup(self) -> Optional[Path]:
-        from tkinter import filedialog
-
-        dst = filedialog.asksaveasfilename(
-            title="Export TinyASR Settings & Memory Backup",
-            defaultextension=".tinyasr-backup",
-            filetypes=[("TinyASR Backup", "*.tinyasr-backup"), ("All Files", "*.*")],
-        )
-        if not dst:
-            return None
-        summary = create_backup(self.runtime_paths.config_path, self.runtime_paths.user_data_dir, Path(dst))
-        self._show_toast(f"Backup saved ({len(summary.files_included)} files)")
-        return summary.archive_path
-
-    def import_settings_backup(self) -> list[str]:
-        from tkinter import filedialog
-
-        src_file = filedialog.askopenfilename(
-            title="Restore TinyASR Settings & Memory Backup",
-            filetypes=[("TinyASR Backup", "*.tinyasr-backup"), ("All Files", "*.*")],
-        )
-        if not src_file:
-            return []
-        restored = restore_backup(Path(src_file), self.runtime_paths.config_path, self.runtime_paths.user_data_dir)
-        self.cfg = load_config(self.runtime_paths.config_path)
-        self.memory.reload() if hasattr(self.memory, "reload") else None
-        self._apply_theme_colors()
+            self._stop_engine(flush=False)
+            self.cfg["language"] = code
+            self._save_config()
+            self._start_engine(code)
+            with self._feed_lock:
+                self._push_audio(bytes(self._lid_buf))
+                self._lid_state = "done"
+                self._lid_buf.clear()
+        except Exception as exc:
+            self._ui_queue.put(("error", str(exc), self._session_id))
+            return
         self._redraw_capsule()
-        self._show_toast(f"Restored {len(restored)} files from backup")
-        return restored
+        self._show_toast(f"{self.t('toast_lang_switched')} {get_pack(code).name}", duration_ms=1600)
 
-    def copy_diagnostics(self) -> str:
-        report = build_diagnostics_report(self.models_dir, self.cfg, self._recent_errors)
-        self.typer.copy_only(report)
-        self._show_toast("Privacy-safe diagnostics copied to clipboard.")
-        return report
+    # ── Hands-free ──────────────────────────────────────────────────────────
 
-    def open_onboarding_wizard(self) -> None:
-        p = self.palette
-        win = self.tk.Toplevel(self.root)
-        win.title("Welcome to TinyASR Voice Typer")
-        win.geometry("460x320")
-        win.configure(bg=p["win_bg"])
-        win.resizable(False, False)
-        step = [0]
-        body = self.tk.Frame(win, bg=p["win_bg"], padx=22, pady=18)
-        body.pack(fill="both", expand=True)
+    def _sync_hands_free(self) -> None:
+        """Keep a quiet listening stream open only while hands-free is on and idle."""
+        want = (
+            bool(self.cfg.get("hands_free_enabled", False)) and not self._recording and not self._meeting_mode
+            and self.backend != "missing" and is_pack_installed(self.cfg["language"], self.models_dir)
+            and time.monotonic() >= self._hf_resume_at
+        )
+        if not want:
+            self._close_monitor()
+            return
+        if self._monitor is not None:
+            return
+        try:
+            import sounddevice as sd
 
-        def _render() -> None:
-            for c in body.winfo_children():
-                c.destroy()
-            steps = [
-                ("1 / 3 · Balanced Audio Ready", "75 Hz high-pass + soft-knee noise filter is active so fan hum is reduced without cutting off quiet speech."),
-                ("2 / 3 · Offline Language Packs", f"Default language is {self.cfg.get('language', 'en').upper()} (~35 MB). You can pin any of 74 languages or enable TinyLID auto-detect in Settings."),
-                ("3 / 3 · Ready to Dictate Anywhere", f"Click into any chat, browser, or editor and press {self.cfg.get('hotkey', 'Alt+V')} (or click the capsule)."),
-            ]
-            title, desc = steps[step[0]]
-            self.tk.Label(body, text=title, font=("Segoe UI Semibold", 12), fg=p["fg"], bg=p["win_bg"], anchor="w").pack(fill="x", pady=(0, 10))
-            self.tk.Label(body, text=desc, font=("Segoe UI", 9), fg=p["fg_muted"], bg=p["win_bg"], anchor="w", wraplength=410, justify="left").pack(fill="x", pady=(0, 24))
-            nav = self.tk.Frame(body, bg=p["win_bg"])
-            nav.pack(side="bottom", fill="x")
-            if step[0] < 2:
-                self.tk.Button(
-                    nav, text="Next", font=("Segoe UI Semibold", 9), fg=p["fg"], bg=p["accent_soft"],
-                    bd=0, padx=16, pady=7, cursor="hand2",
-                    command=lambda: (step.__setitem__(0, step[0] + 1), _render()),
-                ).pack(side="right")
-            else:
-                def _finish() -> None:
-                    self.cfg["onboarding_completed"] = True
-                    save_config(self.cfg, self.runtime_paths.config_path)
-                    win.destroy()
-                self.tk.Button(
-                    nav, text="Start Dictating", font=("Segoe UI Semibold", 9), fg=p["fg"], bg=p["accent_soft"],
-                    bd=0, padx=16, pady=7, cursor="hand2", command=_finish,
-                ).pack(side="right")
+            dev, sr = self._input_device(sd)
+            frame_ms = 80
+            self.hands_free.reset()
+            self.hands_free.silence_pause_s = float(self.cfg.get("hands_free_silence_s", 1.8))
+            self.preroll_buf.clear()
 
-        _render()
+            def cb(indata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
+                mono = indata[:, 0]
+                self.preroll_buf.append(resample_linear_int16(mono, sr, 16000))
+                rms = float(np.sqrt(np.mean(np.square(mono), dtype=np.float32)))
+                if self.hands_free.feed_rms(rms, frame_ms).action == "start":
+                    self._ui_queue.put(("hands_free_start",))
+
+            self._monitor = sd.InputStream(device=dev, channels=1, samplerate=sr, dtype="float32",
+                                           blocksize=int(sr * frame_ms / 1000), callback=cb)
+            self._monitor.start()
+        except Exception as exc:
+            self._monitor = None
+            self._hf_resume_at = time.monotonic() + 15
+            self._show_toast(self.L(f"Hands-free could not open the microphone: {exc}", f"মাইক্রোফোন খোলা যায়নি: {exc}"), warn=True)
+
+    def _close_monitor(self) -> None:
+        mon, self._monitor = self._monitor, None
+        if mon is not None:
+            try:
+                mon.stop()
+                mon.close()
+            except Exception:
+                pass
 
     def toggle_meeting_captions(self) -> None:
         """Toggle Live Meeting Captions (WASAPI / PulseAudio Loopback) and export .md on stop."""
         if self._meeting_mode:
-            self._meeting_mode = False
             self.stop_recording(flush=True)
-            if self._meeting_session is not None:
-                out_md = self._meeting_session.export_markdown()
-                self._meeting_session = None
-                self._show_toast(f"Meeting notes saved: {out_md.name}", duration_ms=3200)
+            # Let the last sentence arrive before the notes are written.
+            self.root.after(1500, self._finish_meeting)
             return
 
         dev = find_system_loopback_device()
@@ -3451,9 +2353,36 @@ class TinyASRCapsuleApp:
             language=self.cfg.get("language", "en"),
         )
         self._meeting_mode = True
-        src_label = dev.name[:24] if dev else "Default Mic"
-        self._show_toast(f"Meeting Captions ON ({src_label})", duration_ms=2200)
+        # Only real input devices (Stereo Mix, PulseAudio monitor) can be recorded from.
+        self._meeting_device = dev.index if dev is not None and self._is_input(dev.index) else None
+        if self._recording:
+            self.stop_recording(flush=True)
         self.start_recording()
+        if not self._recording:
+            self._meeting_mode, self._meeting_session = False, None
+            return
+        self._show_toast(
+            self.L(f"Captions on. Listening to {dev.name}.", f"ক্যাপশন চালু। শুনছে: {dev.name}") if self._meeting_device is not None
+            else self.L("Captions on, from your microphone only. Enable “Stereo Mix” in Windows sound settings to hear the computer too.",
+                        "ক্যাপশন চালু, তবে শুধু মাইক থেকে। কম্পিউটারের আওয়াজও ধরতে Windows সাউন্ড সেটিংসে “Stereo Mix” চালু করুন।"),
+            duration_ms=5000)
+
+    def _finish_meeting(self) -> None:
+        session, self._meeting_session, self._meeting_mode = self._meeting_session, None, False
+        self._hide_preview()
+        if session is not None:
+            out = session.export_markdown()
+            self._show_toast(self.L(f"Notes saved: {out}", f"নোট সেভ হয়েছে: {out}"), duration_ms=5000)
+        self._refresh("home")
+
+    @staticmethod
+    def _is_input(index: int) -> bool:
+        try:
+            import sounddevice as sd
+
+            return sd.query_devices(index).get("max_input_channels", 0) > 0
+        except Exception:
+            return False
 
     def run(self) -> None:
         if not self.cfg.get("tour_completed", False):

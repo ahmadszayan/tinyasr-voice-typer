@@ -287,7 +287,7 @@ def test_tinylid_dropzone_and_packaging_manifests(tmp_path):
     root = Path(__file__).resolve().parent.parent
     scoop = json.loads((root / "packaging" / "scoop" / "tinyasr-voice-typer.json").read_text(encoding="utf-8"))
     assert scoop["license"] == "Apache-2.0"
-    assert (root / "packaging" / "winget" / "TinyASR.VoiceTyper.yaml").exists()
+    assert (root / "packaging" / "winget" / "AhmadSZayan.TinyASRVoiceTyper.yaml").exists()
     assert (root / "install_linux.sh").exists()
     assert (root / "run_linux.sh").exists()
 
@@ -425,7 +425,7 @@ def test_github_pages_landing_site_and_no_slop():
     html = idx.read_text(encoding="utf-8")
     assert "TinyASR Voice Typer" in html
     assert "Whisper vs. TinyASR Benchmark" in html
-    assert "winget install TinyASR.VoiceTyper" in html
+    assert "winget install AhmadSZayan.TinyASRVoiceTyper" in html
     assert "obsidian" not in html.lower()
     assert "#10b981" not in html.lower()
 
@@ -715,11 +715,11 @@ def test_quick_tour_five_sections_en_and_bn():
 
 def test_in_app_macro_and_template_editor_wired_in_app():
     root = Path(__file__).resolve().parent.parent
-    src = (root / "app.py").read_text(encoding="utf-8")
+    src = "".join((root / f).read_text(encoding="utf-8") for f in ("app.py", "settings_ui.py"))
     assert "+ Add Macro" in src
     assert "+ Pin Template" in src
     assert "Calibrate Mic (5s)" in src
-    assert "Export Action-Item Summary (.md)" in src
+    assert "Save summary (.md)" in src
     assert "def open_quick_tour" in src
     assert "Update available:" in src
 
@@ -1088,4 +1088,4 @@ def test_browser_extension_msix_flatpak_and_funding_files():
     assert (root / "packaging" / "msix" / "AppxManifest.xml").exists()
     assert (root / "packaging" / "flatpak" / "io.github.tinyasr.VoiceTyper.yml").exists()
     assert (root / ".github" / "FUNDING.yml").exists()
-    assert "Support Free Open-Source Development" in (root / "app.py").read_text(encoding="utf-8")
+    assert "Support Free Open-Source Development" in (root / "settings_ui.py").read_text(encoding="utf-8")

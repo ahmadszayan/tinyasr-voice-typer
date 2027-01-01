@@ -32,7 +32,7 @@ jobs:
       - name: Build lean 1-click TinyASR_Voice_Typer.exe, Portable ZIP & Browser Extension ZIP
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --icon tinyasr.ico --optimize 2 --collect-all tinyasr --exclude-module pytest --exclude-module _pytest --exclude-module pygments --exclude-module setuptools --exclude-module unittest --exclude-module pydoc --exclude-module doctest --exclude-module test --exclude-module tkinter.test --exclude-module hf_xet --exclude-module huggingface_hub --exclude-module PIL._avif --exclude-module PIL._webp --name TinyASR_Voice_Typer app.py
+          pyinstaller --noconfirm --clean --onefile --windowed --icon tinyasr.ico --add-data "tinyasr.ico;." --optimize 2 --collect-all tinyasr --exclude-module pytest --exclude-module _pytest --exclude-module pygments --exclude-module setuptools --exclude-module unittest --exclude-module pydoc --exclude-module doctest --exclude-module test --exclude-module tkinter.test --exclude-module hf_xet --exclude-module huggingface_hub --exclude-module PIL._avif --exclude-module PIL._webp --name TinyASR_Voice_Typer app.py
           New-Item -ItemType Directory -Force -Path dist/TinyASR_Voice_Typer | Out-Null
           Copy-Item dist/TinyASR_Voice_Typer.exe dist/TinyASR_Voice_Typer/
           Copy-Item config.json dist/TinyASR_Voice_Typer/
@@ -156,3 +156,18 @@ jobs:
           files: release_assets/**/*
           append_body: false
           generate_release_notes: true
+
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: repo
+
+      - name: Update Scoop and WinGet manifests from the built files
+        run: |
+          python3 repo/scripts/update_manifests.py "${GITHUB_REF_NAME}" release_assets repo
+          cd repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bucket packaging/winget
+          git commit -m "Point Scoop and WinGet manifests at ${GITHUB_REF_NAME}" || exit 0
+          git push origin HEAD:main

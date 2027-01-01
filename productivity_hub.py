@@ -204,6 +204,10 @@ class DictationHistoryStore:
         self._entries = self._entries[:2000]
         self.save()
 
+    def clear(self) -> None:
+        self._entries = []
+        self.save()
+
     def search(self, query: str = "", tag: str = "", limit: int = 100) -> list[HistoryEntry]:
         q = (query or "").strip().lower()
         tg = (tag or "").strip().lower()
