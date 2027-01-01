@@ -1017,7 +1017,7 @@ def test_release_preflight_and_readme_assets():
     rep = run_release_preflight(root)
     assert rep.passed is True and rep.gitignore_ok is True and rep.missing_files == []
     readme = (root / "README.md").read_text(encoding="utf-8")
-    assert "demo_capsule.gif" in readme and "preview_graphite.png" in readme
+    assert "hero_banner.jpg" in readme and "studio_themes.jpg" in readme
     assert "বাংলায় কুইক স্টার্ট" in readme
 
 
