@@ -270,3 +270,51 @@ def test_spreadsheet_and_terminal_commands_are_connected(running_app, monkeypatc
     a._handle_committed_text("apples next cell twelve next row", "en")
     a._handle_committed_text("git status", "en")
     assert keys == ["tab", "enter"] and typed[0] == "apples" and typed[-1] == "git status"
+
+
+def test_macos_build_cannot_block_windows_and_linux_release():
+    text = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    publish = text.split("  publish-release:")[1].split("  publish-macos:")[0]
+    assert "needs: [build-windows, build-linux]" in publish and "macos-bundle" not in publish
+    assert "needs: [build-macos, publish-release]" in text.split("  publish-macos:")[1]
+
+
+@pytest.mark.parametrize("raw", ["আমি ভালো আছি।.", "আমি ভালো আছি। .", "আমি ভালো আছি। ।", "আমি ভালো আছি।।", "আমি ভালো আছি."])
+def test_bangla_sentence_ends_with_one_dari(raw):
+    from text_pipeline import process_dictated_text
+
+    assert process_dictated_text(raw, lang_code="bn").text == "আমি ভালো আছি।"
+
+
+def test_sentences_are_typed_in_the_order_they_were_spoken(running_app, monkeypatch):
+    a, done = running_app, []
+
+    def handle(text, lang):
+        time.sleep(0.2 if text == "first" else 0)
+        done.append(text)
+
+    monkeypatch.setattr(a, "_handle_committed_text", handle)
+    for text in ("first", "second", "third"):
+        a._ui_queue.put(("commit", text, "bn"))
+    end = time.monotonic() + 3
+    while len(done) < 3 and time.monotonic() < end:
+        a.root.update()
+        time.sleep(0.01)
+    assert done == ["first", "second", "third"]
+
+
+def test_english_words_do_not_switch_bangla_dictation_to_the_english_pack(running_app, monkeypatch):
+    a, started = running_app, []
+    monkeypatch.setattr(app_mod, "is_pack_installed", lambda code, d: True)
+    monkeypatch.setattr(a, "_start_engine", started.append)
+    monkeypatch.setattr(a, "_stop_engine", lambda flush=True: None)
+    monkeypatch.setattr(a, "_push_audio", lambda pcm: None)
+    a._recording = True
+    try:
+        for current, heard, expected in (("bn", "en", "bn"), ("en", "bn", "bn"), ("bn", "ar", "ar")):
+            a.cfg["language"], a._lid_state = current, "running"
+            a._language_detected(a._session_id, heard)
+            assert a.cfg["language"] == expected and a._lid_state == "done"
+    finally:
+        a._recording = False
+    assert started == ["bn", "ar"]

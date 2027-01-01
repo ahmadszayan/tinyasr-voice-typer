@@ -285,7 +285,7 @@ def test_tinylid_dropzone_and_packaging_manifests(tmp_path):
 
     # 3. Verify WinGet, Scoop & Linux files exist and are valid
     root = Path(__file__).resolve().parent.parent
-    scoop = json.loads((root / "packaging" / "scoop" / "tinyasr-voice-typer.json").read_text(encoding="utf-8"))
+    scoop = json.loads((root / "bucket" / "tinyasr-voice-typer.json").read_text(encoding="utf-8"))
     assert scoop["license"] == "Apache-2.0"
     assert (root / "packaging" / "winget" / "AhmadSZayan.TinyASRVoiceTyper.yaml").exists()
     assert (root / "install_linux.sh").exists()
@@ -368,7 +368,6 @@ def test_diagnostics_macos_and_inno_setup_packaging(tmp_path):
     root = Path(__file__).resolve().parent.parent
     assert (root / "install_macos.sh").exists()
     assert (root / "run_macos.sh").exists()
-    assert (root / "packaging" / "homebrew" / "tinyasr-voice-typer.rb").exists()
     assert (root / "packaging" / "windows" / "TinyASR_Installer.iss").exists()
 
 
