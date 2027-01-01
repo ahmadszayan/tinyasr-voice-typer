@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from typing import Literal
+from typing import Literal, Optional
 
 import numpy as np
 
@@ -109,6 +109,42 @@ class BalancedNoiseFilter:
 
         out = np.clip(out * self._gain * 32768.0, -32768.0, 32767.0).astype("<i2")
         return out.tobytes()
+
+
+class StreamResampler:
+    """Converts microphone blocks to 16 kHz PCM16 without clicks between blocks.
+
+    Sound above 8 kHz is removed first. Skipping that folds it back into the speech
+    range as noise, which makes the engine mishear words.
+    """
+
+    def __init__(self, src_rate: int, dst_rate: int = 16000, taps: int = 127) -> None:
+        self._step = src_rate / float(dst_rate)
+        self._pos = 0.0
+        self._last = np.zeros(1, dtype=np.float32)
+        self._kernel: Optional[np.ndarray] = None
+        if src_rate > dst_rate:
+            k = np.arange(taps) - (taps - 1) / 2
+            cutoff = 0.45 * dst_rate / src_rate
+            h = np.sinc(2 * cutoff * k) * np.blackman(taps)
+            self._kernel = (h / h.sum()).astype(np.float32)
+            self._tail = np.zeros(taps - 1, dtype=np.float32)
+
+    def process(self, samples: np.ndarray) -> bytes:
+        x = np.asarray(samples, dtype=np.float32).reshape(-1)
+        if x.size == 0:
+            return b""
+        if self._kernel is not None:
+            joined = np.concatenate((self._tail, x))
+            self._tail = joined[-self._tail.size:]
+            x = np.convolve(joined, self._kernel, mode="valid").astype(np.float32)
+        # self._last is the final sample of the previous block, so positions carry across blocks.
+        buf = np.concatenate((self._last, x))
+        at = np.arange(self._pos, buf.size - 1, self._step)
+        out = np.interp(at, np.arange(buf.size), buf)
+        self._pos = (at[-1] + self._step if at.size else self._pos) - (buf.size - 1)
+        self._last = buf[-1:]
+        return (np.clip(out, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
 
 
 class PreRollBuffer:

@@ -15,6 +15,8 @@ import sys
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from voice_match import best_match
+
 
 _PUNCT_RE = re.compile(r"[^\w\s\u0980-\u09FF]+", re.UNICODE)
 
@@ -49,8 +51,9 @@ _CURSOR_COMMANDS: dict[str, CursorEditCommand] = {
 
 
 def match_cursor_edit_command(utterance: str) -> Optional[CursorEditCommand]:
-    """Match an exact spoken cursor navigation or editing command (EN + BN)."""
-    return _CURSOR_COMMANDS.get(_norm(utterance))
+    """Match a spoken cursor navigation or editing command (EN + BN)."""
+    hit = best_match(utterance, _CURSOR_COMMANDS)
+    return _CURSOR_COMMANDS[hit] if hit is not None else None
 
 
 def execute_cursor_edit(

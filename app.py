@@ -61,11 +61,12 @@ from system_integration import (
     clamp_window_to_monitors,
     get_system_monitors,
 )
-from audio_dsp import BalancedNoiseFilter, PreRollBuffer
+from audio_dsp import BalancedNoiseFilter, PreRollBuffer, StreamResampler
 from meeting_captions import MeetingCaptionSession, find_system_loopback_device
 from portable_mode import ensure_portable_layout, resolve_runtime_paths
 from stats_store import StatsStore
 from voice_macros import VoiceMacroEngine
+from voice_match import AppLauncher
 from clipboard_ring import ClipboardRingStore
 from hands_free import HandsFreeController
 from theme_sync import resolve_synced_theme
@@ -1060,6 +1061,8 @@ class TinyASRCapsuleApp(SettingsUI):
         self.clipboard_ring = ClipboardRingStore(self.runtime_paths.user_data_dir)
         self.hands_free = HandsFreeController()
         self.workflows = ChainedWorkflowEngine(self.runtime_paths.user_data_dir, self.macros)
+        self.app_launcher = AppLauncher()
+        self.app_launcher.load_in_background()
         self.scratchpad = DailyScratchpad(self.runtime_paths.user_data_dir)
         self.history_store = DictationHistoryStore(self.runtime_paths.user_data_dir)
         self.incognito = IncognitoController(False)
@@ -1728,6 +1731,8 @@ class TinyASRCapsuleApp(SettingsUI):
                 blocksize = max(256, int(sr * (self.cfg.get("chunk_ms", 160) / 1000.0)))
                 hands_free, frame_ms = self._hf_session, blocksize * 1000.0 / sr
 
+                resampler = StreamResampler(sr)
+
                 def _cb(indata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
                     if not self._recording:
                         return
@@ -1743,7 +1748,7 @@ class TinyASRCapsuleApp(SettingsUI):
                             self._clip_warned = True
                             self._ui_queue.put(("toast", self.L("Your microphone is too loud. Move back a little.",
                                                                 "মাইকে আওয়াজ বেশি জোরে আসছে। একটু দূর থেকে বলুন।"), True))
-                    pcm = resample_linear_int16(mono, sr, 16000)
+                    pcm = resampler.process(mono)
                     if self.cfg.get("save_training_audio", False) and len(self._session_pcm_buf) < 1_920_000:
                         self._session_pcm_buf.extend(pcm)
                     self._feed(pcm)
@@ -1770,6 +1775,9 @@ class TinyASRCapsuleApp(SettingsUI):
     def stop_recording(self, flush: bool = True) -> None:
         if not self._recording:
             return
+        if flush and self._audio_stream is not None and not self._hf_session:
+            # The microphone delivers sound in blocks; wait for the one that holds the last word.
+            time.sleep(min(0.3, self.cfg.get("chunk_ms", 160) / 1000.0 + 0.03))
         self._recording = False
         self._ptt_vk = 0
         self._rms_level = 0.0
@@ -1844,6 +1852,11 @@ class TinyASRCapsuleApp(SettingsUI):
 
         if self._run_voice_command(raw_text, lang_code):
             return
+        if bool(self.cfg.get("voice_macros_enabled", True)):
+            opened = self.app_launcher.try_open(raw_text)
+            if opened:
+                self._ui_queue.put(("toast", self.L(f"Opening {opened.title()}", f"খুলছি: {opened.title()}"), False))
+                return
 
         tpl = self.clipboard_ring.match_voice_template(raw_text)
         if tpl is not None:
@@ -2329,10 +2342,11 @@ class TinyASRCapsuleApp(SettingsUI):
             self.hands_free.reset()
             self.hands_free.silence_pause_s = float(self.cfg.get("hands_free_silence_s", 1.8))
             self.preroll_buf.clear()
+            resampler = StreamResampler(sr)
 
             def cb(indata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
                 mono = indata[:, 0]
-                self.preroll_buf.append(resample_linear_int16(mono, sr, 16000))
+                self.preroll_buf.append(resampler.process(mono))
                 rms = float(np.sqrt(np.mean(np.square(mono), dtype=np.float32)))
                 if self.hands_free.feed_rms(rms, frame_ms).action == "start":
                     self._ui_queue.put(("hands_free_start",))

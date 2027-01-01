@@ -5,7 +5,7 @@ text deterministically against built-in and user-defined offline phrases,
 and executes safe cross-platform OS actions (Windows, macOS, Linux).
 
 Safety guardrails:
-- Exact-utterance matching (normalized, punctuation-stripped) so normal
+- Whole-utterance matching that forgives small recognition mistakes, so normal
   sentences like "I need to open calculator later" never misfire.
 - Allowlisted safe action types (`builtin`, `open_url`, `open_app`) with
   `shell=False` subprocess execution to prevent command injection.
@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
+from voice_match import best_match
 
 _PUNCT_RE = re.compile(r"[^\w\s\u0980-\u09FF]+", re.UNICODE)
 
@@ -63,6 +64,9 @@ DEFAULT_BUILTIN_MACROS: list[dict] = [
     {"trigger": "volume up", "action_type": "builtin", "target": "volume_up", "label": "Volume Up", "enabled": True},
     {"trigger": "volume down", "action_type": "builtin", "target": "volume_down", "label": "Volume Down", "enabled": True},
     {"trigger": "mute audio", "action_type": "builtin", "target": "mute_audio", "label": "Mute / Unmute Audio", "enabled": True},
+    {"trigger": "ভলিউম বাড়াও", "action_type": "builtin", "target": "volume_up", "label": "Volume Up", "enabled": True},
+    {"trigger": "ভলিউম কমাও", "action_type": "builtin", "target": "volume_down", "label": "Volume Down", "enabled": True},
+    {"trigger": "সাউন্ড বন্ধ করো", "action_type": "builtin", "target": "mute_audio", "label": "Mute / Unmute Audio", "enabled": True},
 ]
 
 
@@ -234,15 +238,9 @@ class VoiceMacroEngine:
         return False
 
     def match(self, utterance: str) -> Optional[VoiceMacro]:
-        norm = _normalize_phrase(utterance)
-        if not norm:
-            return None
-        for m in self._macros:
-            if not m.enabled:
-                continue
-            if _normalize_phrase(m.trigger) == norm:
-                return m
-        return None
+        active = {m.trigger: m for m in self._macros if m.enabled}
+        hit = best_match(utterance, active)
+        return active[hit] if hit is not None else None
 
     def try_execute(self, utterance: str, enabled: bool = True, dry_run: bool = False) -> MacroResult:
         if not enabled:

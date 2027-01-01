@@ -873,7 +873,8 @@ class SettingsUI:
                          L("Types “git status”, “run tests” and similar. Never presses Enter for you.", "“git status”, “run tests” ইত্যাদি লিখে দেয়। Enter নিজে চাপে না।"))
 
         self._heading(body, L("Open things by voice", "কথায় অ্যাপ বা সাইট খোলা"),
-                      L("Say the phrase on its own to run it.", "শুধু বাক্যটুকু বললেই কাজ হবে।"))
+                      L("Say “open” and the name of any installed app, or one of the phrases below, on its own.",
+                        "যেকোনো অ্যাপের নাম বলে “খোলো” বলুন, অথবা নিচের কোনো বাক্য আলাদা করে বলুন।"))
         c = k.card(body)
         self._cfg_toggle(c, "voice_macros_enabled", L("Voice macros", "ভয়েস ম্যাক্রো"), "", True)
         k.separator(c, 4)

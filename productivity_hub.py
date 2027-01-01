@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from voice_macros import VoiceMacroEngine
+from voice_match import best_match
 
 
 # ── 1. Multi-Step Chained Voice Workflows ────────────────────────────────────
@@ -96,9 +97,9 @@ class ChainedWorkflowEngine:
         return list(self._workflows)
 
     def try_execute(self, utterance: str, dry_run: bool = False) -> tuple[bool, list[str]]:
-        key = (utterance or "").strip().rstrip(".!?।").lower()
+        hit = best_match(utterance, [w.trigger for w in self._workflows])
         for wf in self._workflows:
-            if wf.trigger.lower() == key:
+            if hit is not None and wf.trigger == hit:
                 results: list[str] = []
                 for step in wf.steps:
                     r = self.macro_engine.try_execute(step, enabled=True, dry_run=dry_run)
