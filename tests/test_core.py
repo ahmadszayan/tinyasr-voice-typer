@@ -1122,6 +1122,23 @@ def test_bridge_controls_work_for_the_extension_but_not_for_websites():
         srv.stop()
 
 
+def test_update_check_works_when_the_github_api_limit_is_used_up(monkeypatch):
+    import contextlib
+    import urllib.error
+    import updater as up
+
+    def fake(req, timeout=0):
+        if "api.github.com" in req.full_url:
+            raise urllib.error.HTTPError(req.full_url, 403, "rate limit exceeded", None, None)
+        url = "https://github.com/o/r/releases/tag/v9.9.9" if req.full_url.endswith("/latest") else req.full_url
+        return contextlib.nullcontext(type("R", (), {"url": url})())
+
+    monkeypatch.setattr(up.urllib.request, "urlopen", fake)
+    info = up.check_for_updates("o/r", "1.3.0")
+    assert info.update_available and info.latest_version == "9.9.9"
+    assert info.download_url.startswith("https://github.com/o/r/releases/download/v9.9.9/TinyASR_Voice_Typer")
+
+
 def test_training_clip_keeps_the_whole_recording_with_its_checked_text(tmp_path):
     import json
     import zipfile
