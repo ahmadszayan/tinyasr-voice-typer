@@ -203,6 +203,7 @@ def running_app(monkeypatch, tmp_path):
     monkeypatch.setattr(app_mod.Win32HotkeyListener, "start", lambda self: None)
     monkeypatch.setattr(app_mod.Win32HotkeyListener, "update_hotkeys", lambda self, a, b: None)
     monkeypatch.setattr(app_mod, "list_input_microphones", lambda: [])
+    monkeypatch.setattr(app_mod.AppLauncher, "load_in_background", lambda self: None)
     a = app_mod.TinyASRCapsuleApp()
     errors = []
     a.root.report_callback_exception = lambda *e: errors.append(e)
@@ -368,3 +369,41 @@ def test_microphone_audio_is_resampled_cleanly(rate):
     assert spectrum.max() < 0.01 * len(tone) * 0.25
     if rate > 20000:
         assert np.abs(run(10000)).max() < 0.005
+
+
+def test_command_prompt_runs_without_a_macro():
+    from voice_match import AppLauncher
+
+    a = AppLauncher({"Command Prompt": "cmd-id", "Node.js command prompt": "node-id", "Task Manager": "task-id"})
+    for said in ("Run command prompt.", "কমান্ড প্রম্পট রান করো।", "আমার পিসিতে কমান্ড প্রম্পট রান করো", "Command Prompt চালাও", "open cmd"):
+        assert a.find(said) is not None and a.find(said)[1] == "cmd-id", said
+    assert a.choices("comm")[0] == ("Command Prompt", "installed_app", "cmd-id")
+    assert a.choices("টাস্ক ম্যানেজার")[0][2] == "task-id"
+
+
+def test_macro_is_added_by_picking_a_name(running_app, monkeypatch):
+    a = running_app
+    a.app_launcher._set({"Command Prompt": "cmd-id", "Google Chrome": "chrome-id"})
+    a.open_settings()
+    a._go("rules", "commands")
+    a.root.update()
+    do = [w for w in _walk(a._page) if hasattr(w, "entry")][1]
+    do.entry.focus_force()
+    a.root.update()
+    do.entry.insert(0, "comm")
+    do.entry.event_generate("<KeyRelease>", keysym="m")
+    a.root.update()
+    shown = [w.button.text for w in _walk(a._page) if hasattr(w, "button")]
+    assert "Command Prompt" in shown and "Google Chrome" not in shown
+    button = next(w for w in _walk(a._page) if getattr(getattr(w, "button", None), "text", "") == "Command Prompt")
+    button.button.invoke()
+    add = next(w for w in _walk(a._page) if getattr(getattr(w, "button", None), "text", "") == "+ Add Macro")
+    add.button.invoke()
+    a.root.update()
+    m = a.macros.match("open command prompt")
+    assert (m.action_type, m.target, m.label) == ("installed_app", "cmd-id", "Command Prompt")
+    opened = []
+    monkeypatch.setattr("voice_macros.open_installed_app", opened.append)
+    assert a.macros.try_execute("Open command prompts.").executed and opened == ["cmd-id"]
+    assert a._macro_target("prothomalo.com", []) == ("prothomalo.com", "open_url", "https://prothomalo.com")
+    assert a._macro_target("chrome", [])[2] == "chrome-id" and a._macro_target("zzzz", []) is None
