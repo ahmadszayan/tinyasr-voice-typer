@@ -9,9 +9,11 @@ integrity, and applies a clean swap-and-relaunch script on Windows.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -19,6 +21,13 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from version import APP_VERSION, GITHUB_REPO
+
+
+_ASSET = {
+    "win32": "TinyASR_Voice_Typer.exe",
+    "darwin": "TinyASR_Voice_Typer_macOS.dmg",
+    "linux": "TinyASR_Voice_Typer_Linux_x64.tar.gz",
+}
 
 
 @dataclass(frozen=True)
@@ -83,18 +92,34 @@ def check_for_updates(repo: str = GITHUB_REPO, current_version: str = APP_VERSIO
             notes="Set your GitHub owner/repo in version.py or config.json to enable live update checks.",
         )
 
-    api_url = f"https://api.github.com/repos/{repo}/releases/latest"
-    req = urllib.request.Request(
-        api_url,
-        headers={"Accept": "application/vnd.github+json", "User-Agent": f"TinyASR-Voice-Typer/{current_version}"},
-    )
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-
-    tag = str(data.get("tag_name", current_version))
-    html_url = str(data.get("html_url", f"https://github.com/{repo}/releases"))
-    notes = str(data.get("body", "")).strip()
-    dl_url = _select_best_asset_url(list(data.get("assets", [])))
+    # The public release page is used first: GitHub's API allows only 60 requests an hour from one
+    # internet address, and many homes and offices share one.
+    agent = {"User-Agent": f"TinyASR-Voice-Typer/{current_version}"}
+    page = f"https://github.com/{repo}/releases"
+    dl_url: Optional[str] = None
+    notes = ""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(f"{page}/latest", headers=agent), timeout=timeout_s) as resp:
+            html_url = resp.url
+        if "/releases/tag/" not in html_url:
+            raise ValueError("no release tag in the address")
+        tag = html_url.rsplit("/", 1)[1]
+        if is_newer_version(tag, current_version):
+            url = f"{page}/download/{tag}/{_ASSET.get(sys.platform, _ASSET['linux'])}"
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers=agent, method="HEAD"), timeout=timeout_s):
+                    dl_url = url
+            except urllib.error.HTTPError:
+                pass  # this system's file is not uploaded; the app offers the download page instead
+    except (OSError, ValueError):
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/{repo}/releases/latest", headers={"Accept": "application/vnd.github+json", **agent})
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        tag = str(data.get("tag_name", current_version))
+        html_url = str(data.get("html_url", page))
+        notes = str(data.get("body", "")).strip()
+        dl_url = _select_best_asset_url(list(data.get("assets", [])))
 
     return UpdateInfo(
         current_version=current_version,
@@ -183,9 +208,14 @@ Get-ChildItem -Path $src -Recurse -File | ForEach-Object {{
 {relaunch}
 """.strip()
 
-    ps_script.write_text(ps_body, encoding="utf-8")
+    # Windows PowerShell reads a script without this mark as ANSI and breaks paths such as C:\\Users\\বাংলা.
+    ps_script.write_text(ps_body, encoding="utf-8-sig")
+    # The new program must unpack itself, not reuse this one's temporary folder.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("_PYI_", "_MEI"))}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     subprocess.Popen(
         ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", str(ps_script)],
         creationflags=subprocess.CREATE_NO_WINDOW,
+        env=env,
     )
     return True

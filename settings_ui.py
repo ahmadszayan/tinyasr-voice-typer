@@ -1428,9 +1428,12 @@ class SettingsUI:
                                                   f"TinyASR {info.latest_version} এসেছে। সেটিংস থেকে আপডেট করুন।"), False))
             elif not silent:
                 self._update_status = L("You have the latest version.", "আপনার কাছে সর্বশেষ ভার্সনই আছে।")
-        except Exception:
+        except Exception as exc:
             if not silent:
-                self._update_status = L("Could not reach GitHub. Check your internet and try again.", "GitHub-এ পৌঁছানো যায়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।")
+                self._update_status = (
+                    L("GitHub is busy right now. Try again in an hour.", "GitHub এখন ব্যস্ত। এক ঘণ্টা পর আবার দেখুন।")
+                    if getattr(exc, "code", 0) in (403, 429) else
+                    L("Could not reach GitHub. Check your internet and try again.", "GitHub-এ পৌঁছানো যায়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।"))
         self._update_busy = False
         self._post(lambda: self._refresh("settings.about", "home"))
 
