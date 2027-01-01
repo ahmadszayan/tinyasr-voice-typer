@@ -148,7 +148,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "custom_cue_wav": "",
     "voice_cursor_edit": True,
     "cli_voice_commands": False,
-    "local_bridge_enabled": False,
+    "local_bridge_enabled": True,
     "local_bridge_port": 18765,
     "local_webhook_url": "",
     "obsidian_vault_dir": "",
@@ -361,28 +361,28 @@ THEMES: dict[str, dict[str, str]] = {
     "graphite": {
         "label": "Graphite",
         "key_bg": "#010102",
-        "pill_top": "#24262B",
-        "pill_bot": "#18191D",
-        "pill_border": "#32353D",
+        "pill_top": "#262A33",
+        "pill_bot": "#181A1F",
+        "pill_border": "#353B48",
         "pill_border_rec": "#D96B52",
-        "pill_spec": "#3E424C",
-        "fg": "#EDEDEF",
-        "fg_muted": "#9A9FA8",
-        "fg_subtle": "#646973",
-        "accent": "#3A3E47",
-        "accent_fg": "#F5F6F8",
-        "accent_soft": "#262930",
+        "pill_spec": "#434A59",
+        "fg": "#F1F3F6",
+        "fg_muted": "#A0A7B4",
+        "fg_subtle": "#6E7584",
+        "accent": "#4E7AD1",
+        "accent_fg": "#FFFFFF",
+        "accent_soft": "#252B38",
         "rec_ring": "#D96B52",
-        "seg_bg": "#1F2126",
-        "win_bg": "#141518",
-        "sidebar_bg": "#111215",
-        "card_bg": "#1B1D21",
-        "card_border": "#282B32",
-        "input_bg": "#131417",
-        "btn_bg": "#24272E",
+        "seg_bg": "#21252E",
+        "win_bg": "#181A1F",
+        "sidebar_bg": "#13151A",
+        "card_bg": "#20232B",
+        "card_border": "#2F3441",
+        "input_bg": "#15171C",
+        "btn_bg": "#2A2F3B",
         "danger": "#D96B52",
-        "warn_bg": "#282118",
-        "warn_fg": "#E5B87A",
+        "warn_bg": "#2B2219",
+        "warn_fg": "#E8BE82",
     },
     "paper": {
         "label": "Warm Paper",
@@ -1068,6 +1068,28 @@ class TinyASRCapsuleApp:
         self._downloading_codes: set[str] = set()
         self._visible = not start_minimized
         self._lang_search_query = ""
+        self._tucked_side: Optional[str] = None
+        self._settings_toast_lbl: Any = None
+        self._settings_toast_after: Any = None
+        self._settings_canvas: Any = None
+        self._lang_list_frame: Any = None
+
+        # Auto-start 100% offline localhost bridge for Browser Extension & scripts
+        if self.cfg.get("local_bridge_enabled", True):
+            try:
+                self.local_bridge = LocalBridgeServer(
+                    port=int(self.cfg.get("local_bridge_port", 18765)),
+                    stats_provider=lambda: {
+                        "status": "ok",
+                        "version": APP_VERSION,
+                        "language": self.cfg.get("language", "en"),
+                        "recording": self._recording,
+                        **self.stats.summary(),
+                    },
+                )
+                self.local_bridge.start()
+            except Exception:
+                self.local_bridge = None
 
         # Root window (Studio Capsule)
         self.root = tk.Tk()
@@ -1295,14 +1317,45 @@ class TinyASRCapsuleApp:
             self.root.geometry(f"+{wx + dx}+{wy + dy}")
             self._reposition_preview()
 
+    def _untuck_capsule(self) -> None:
+        """Slide the tucked capsule cleanly back into view."""
+        if not self._tucked_side:
+            return
+        bounds = get_virtual_screen_bounds(self.root.winfo_screenwidth(), self.root.winfo_screenheight())
+        vx, vy, vw, vh = bounds
+        cur_y = max(vy + 12, min(vy + vh - self.CAPSULE_H - 12, self.root.winfo_y()))
+        nx = (vx + 14) if self._tucked_side == "left" else (vx + vw - self.CAPSULE_W - 14)
+        self._tucked_side = None
+        self.root.geometry(f"+{nx}+{cur_y}")
+        self.cfg["window_x"] = nx
+        self.cfg["window_y"] = cur_y
+        save_config(self.cfg, self.runtime_paths.config_path)
+        self._reposition_preview()
+
     def _on_release(self, event: Any) -> None:
         if self._dragged:
             bounds = get_virtual_screen_bounds(self.root.winfo_screenwidth(), self.root.winfo_screenheight())
-            nx, ny = snap_to_edges(
-                self.root.winfo_x(), self.root.winfo_y(),
-                self.CAPSULE_W, self.CAPSULE_H, bounds,
-                enabled=bool(self.cfg.get("edge_snap", True)),
-            )
+            vx, vy, vw, vh = bounds
+            cur_x = self.root.winfo_x()
+            cur_y = max(vy + 12, min(vy + vh - self.CAPSULE_H - 12, self.root.winfo_y()))
+            peek_px = 24
+            if cur_x + self.CAPSULE_W > vx + vw + 28:
+                # Tuck cleanly into the right screen edge, leaving a small peeking handle
+                nx = vx + vw - peek_px
+                ny = cur_y
+                self._tucked_side = "right"
+            elif cur_x < vx - 28:
+                # Tuck cleanly into the left screen edge, leaving a small peeking handle
+                nx = vx - self.CAPSULE_W + peek_px
+                ny = cur_y
+                self._tucked_side = "left"
+            else:
+                self._tucked_side = None
+                nx, ny = snap_to_edges(
+                    cur_x, cur_y,
+                    self.CAPSULE_W, self.CAPSULE_H, bounds,
+                    enabled=bool(self.cfg.get("edge_snap", True)),
+                )
             self.root.geometry(f"+{nx}+{ny}")
             self.cfg["window_x"] = nx
             self.cfg["window_y"] = ny
@@ -1311,6 +1364,9 @@ class TinyASRCapsuleApp:
             self._drag_origin = None
             return
         self._drag_origin = None
+        if self._tucked_side:
+            self._untuck_capsule()
+            return
         hit = self._hit_test(event.x, event.y)
         if hit == "mic":
             self.toggle_recording()
@@ -1661,8 +1717,35 @@ class TinyASRCapsuleApp:
             self.preview_win.deiconify()
 
     def _show_toast(self, text: str, warn: bool = False, duration_ms: int = 2600) -> None:
-        self._ensure_preview_win()
         p = self.palette
+        # If Settings window is open & visible, display toast cleanly inside Settings status bar
+        if (
+            self.settings_win is not None
+            and self.settings_win.winfo_exists()
+            and self._settings_toast_lbl is not None
+            and self._settings_toast_lbl.winfo_exists()
+        ):
+            self._settings_toast_lbl.configure(
+                text=text,
+                bg=p["warn_bg"] if warn else p["accent_soft"],
+                fg=p["warn_fg"] if warn else p["fg"],
+            )
+            self._settings_toast_lbl.pack(side="bottom", fill="x", padx=20, pady=(0, 10))
+            if self._settings_toast_after:
+                try:
+                    self.settings_win.after_cancel(self._settings_toast_after)
+                except Exception:
+                    pass
+            def _clear_settings_toast() -> None:
+                try:
+                    if self._settings_toast_lbl and self._settings_toast_lbl.winfo_exists():
+                        self._settings_toast_lbl.pack_forget()
+                except Exception:
+                    pass
+            self._settings_toast_after = self.settings_win.after(duration_ms, _clear_settings_toast)
+            return
+
+        self._ensure_preview_win()
         self.preview_win.configure(bg=p["card_border"])  # type: ignore[union-attr]
         self.preview_lbl.configure(text=text, bg=p["warn_bg"] if warn else p["card_bg"], fg=p["warn_fg"] if warn else p["fg"])  # type: ignore[union-attr]
         self._reposition_preview()
@@ -1886,6 +1969,43 @@ class TinyASRCapsuleApp:
 
     # ── 5-Tab Fluent Settings Window ────────────────────────────────────────
 
+    def _apply_win11_titlebar(self, win: Any) -> None:
+        """Apply Windows 11 native dark/light title bar & custom app icon."""
+        try:
+            ico_path = BASE_DIR / "tinyasr.ico"
+            if not ico_path.exists() and getattr(sys, "_MEIPASS", None):
+                ico_path = Path(sys._MEIPASS) / "tinyasr.ico"
+            if IS_WINDOWS and ico_path.exists():
+                win.iconbitmap(default=str(ico_path))
+        except Exception:
+            pass
+        if not IS_WINDOWS:
+            return
+        try:
+            win.update_idletasks()
+            hwnd = ctypes.windll.user32.GetParent(win.winfo_id())
+            if not hwnd:
+                hwnd = win.winfo_id()
+            is_dark = self.cfg.get("theme", "graphite") not in ("paper", "sand")
+            val = ctypes.c_int(1 if is_dark else 0)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(val), ctypes.sizeof(val))
+        except Exception:
+            pass
+
+    def _on_settings_mousewheel(self, event: Any) -> None:
+        canvas = self._settings_canvas
+        if not canvas or not canvas.winfo_exists():
+            return
+        if getattr(event, "num", None) == 4:
+            canvas.yview_scroll(-3, "units")
+        elif getattr(event, "num", None) == 5:
+            canvas.yview_scroll(3, "units")
+        elif getattr(event, "delta", 0):
+            step = int(-1 * (event.delta / 120))
+            if step == 0:
+                step = -1 if event.delta > 0 else 1
+            canvas.yview_scroll(step * 3, "units")
+
     def open_settings(self, tab: Optional[str] = None) -> None:
         if tab:
             self._settings_tab = tab
@@ -1897,14 +2017,19 @@ class TinyASRCapsuleApp:
 
         win = self.tk.Toplevel(self.root)
         win.title(self.t("settings_title"))
-        win.geometry("740x590")
-        win.resizable(False, False)
+        win.geometry("880x640")
+        win.minsize(720, 520)
+        win.resizable(True, True)
         win.protocol("WM_DELETE_WINDOW", self._close_settings)
         self.settings_win = win
+        self._apply_win11_titlebar(win)
         self._render_settings_window()
 
     def _close_settings(self) -> None:
         self._recording_hk_field = None
+        self._settings_canvas = None
+        self._settings_toast_lbl = None
+        self._lang_list_frame = None
         if self.settings_win is not None:
             self.settings_win.destroy()
             self.settings_win = None
@@ -1916,21 +2041,42 @@ class TinyASRCapsuleApp:
         for child in win.winfo_children():
             child.destroy()
 
+        from tkinter import ttk
         p = self.palette
         win.title(self.t("settings_title"))
         win.configure(bg=p["win_bg"])
+        self._apply_win11_titlebar(win)
+
+        # Sleek theme-matched scrollbar style
+        style = ttk.Style(win)
+        try:
+            style.theme_use("clam")
+        except Exception:
+            pass
+        style.configure(
+            "TinyASR.Vertical.TScrollbar",
+            background=p["btn_bg"],
+            troughcolor=p["win_bg"],
+            bordercolor=p["win_bg"],
+            arrowcolor=p["fg_muted"],
+            lightcolor=p["btn_bg"],
+            darkcolor=p["btn_bg"],
+            gripcount=0,
+            width=10,
+        )
+        style.map("TinyASR.Vertical.TScrollbar", background=[("active", p["accent"])])
 
         shell = self.tk.Frame(win, bg=p["win_bg"])
         shell.pack(fill="both", expand=True)
 
         # Clean Left Sidebar Navigation
-        sidebar = self.tk.Frame(shell, bg=p["sidebar_bg"], width=176)
+        sidebar = self.tk.Frame(shell, bg=p["sidebar_bg"], width=188)
         sidebar.pack(side="left", fill="y")
         sidebar.pack_propagate(False)
 
         self.tk.Label(
-            sidebar, text="TinyASR", font=("Segoe UI Semibold", 11),
-            fg=p["fg"], bg=p["sidebar_bg"], anchor="w", padx=18, pady=16,
+            sidebar, text="TinyASR", font=("Segoe UI Semibold", 13),
+            fg=p["fg"], bg=p["sidebar_bg"], anchor="w", padx=20, pady=20,
         ).pack(fill="x")
 
         tabs = [
@@ -1950,19 +2096,49 @@ class TinyASRCapsuleApp:
                 bg=p["accent_soft"] if active else p["sidebar_bg"],
                 activebackground=p["accent_soft"],
                 activeforeground=p["fg"],
-                bd=0, anchor="w", padx=18, pady=9, cursor="hand2",
+                bd=0, anchor="w", padx=18, pady=10, cursor="hand2",
                 command=lambda k=key: self._switch_settings_tab(k),
-            ).pack(fill="x", padx=8, pady=2)
+            ).pack(fill="x", padx=10, pady=3)
 
         self.tk.Label(
             sidebar, text=f"v{APP_VERSION} · Offline", font=("Segoe UI", 8),
-            fg=p["fg_subtle"], bg=p["sidebar_bg"], anchor="w", padx=18, pady=14,
+            fg=p["fg_subtle"], bg=p["sidebar_bg"], anchor="w", padx=20, pady=16,
         ).pack(side="bottom", fill="x")
 
         self.tk.Frame(shell, bg=p["card_border"], width=1).pack(side="left", fill="y")
 
-        self._settings_body = self.tk.Frame(shell, bg=p["win_bg"])
-        self._settings_body.pack(side="left", fill="both", expand=True, padx=20, pady=14)
+        # Right main column: scrollable content + inline anchored status toast bar
+        right_col = self.tk.Frame(shell, bg=p["win_bg"])
+        right_col.pack(side="left", fill="both", expand=True)
+
+        self._settings_toast_lbl = self.tk.Label(
+            right_col, text="", font=("Segoe UI Semibold", 9),
+            bg=p["accent_soft"], fg=p["fg"], anchor="w", padx=14, pady=8,
+        )
+
+        scroll_wrap = self.tk.Frame(right_col, bg=p["win_bg"])
+        scroll_wrap.pack(side="top", fill="both", expand=True)
+
+        canvas = self.tk.Canvas(scroll_wrap, bg=p["win_bg"], highlightthickness=0, bd=0)
+        sb = ttk.Scrollbar(scroll_wrap, orient="vertical", command=canvas.yview, style="TinyASR.Vertical.TScrollbar")
+        body_holder = self.tk.Frame(canvas, bg=p["win_bg"])
+
+        body_win_id = canvas.create_window((0, 0), window=body_holder, anchor="nw")
+        body_holder.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfig(body_win_id, width=max(420, e.width)))
+        canvas.configure(yscrollcommand=sb.set)
+
+        canvas.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y", padx=(0, 2), pady=4)
+        self._settings_canvas = canvas
+
+        # Bind MouseWheel globally on this Settings window so scrolling works over EVERY child widget
+        win.bind("<MouseWheel>", self._on_settings_mousewheel)
+        win.bind("<Button-4>", self._on_settings_mousewheel)
+        win.bind("<Button-5>", self._on_settings_mousewheel)
+
+        self._settings_body = self.tk.Frame(body_holder, bg=p["win_bg"])
+        self._settings_body.pack(fill="both", expand=True, padx=24, pady=18)
         self._render_settings_body()
 
     def _switch_settings_tab(self, tab_key: str) -> None:
@@ -2559,32 +2735,51 @@ class TinyASRCapsuleApp:
     def _build_tab_languages(self, body: Any) -> None:
         p = self.palette
         self._section_label(body, self.t("sec_lang_mgr"))
-        self.tk.Label(body, text=self.t("lang_mgr_desc"), font=("Segoe UI", 8), fg=p["fg_muted"], bg=p["win_bg"], anchor="w").pack(fill="x", pady=(0, 6))
+        self.tk.Label(
+            body, text=self.t("lang_mgr_desc"), font=("Segoe UI", 9),
+            fg=p["fg_muted"], bg=p["win_bg"], anchor="w",
+        ).pack(fill="x", pady=(0, 10))
 
-        # Live Search Bar
+        # Persistent Live Search Bar (never destroyed while typing!)
+        search_box = self.tk.Frame(body, bg=p["input_bg"], highlightbackground=p["card_border"], highlightthickness=1)
+        search_box.pack(fill="x", pady=(0, 12))
+        self.tk.Label(
+            search_box, text="Search:", font=("Segoe UI", 9),
+            fg=p["fg_muted"], bg=p["input_bg"], padx=10,
+        ).pack(side="left")
         search_var = self.tk.StringVar(value=self._lang_search_query)
-        s_ent = self.tk.Entry(body, textvariable=search_var, bg=p["card_bg"], fg=p["fg"], insertbackground=p["fg"], bd=0, font=("Segoe UI", 9))
-        s_ent.pack(fill="x", pady=(0, 8), ipady=5, ipadx=8)
+        s_ent = self.tk.Entry(
+            search_box, textvariable=search_var, bg=p["input_bg"], fg=p["fg"],
+            insertbackground=p["fg"], bd=0, font=("Segoe UI", 9),
+        )
+        s_ent.pack(side="left", fill="x", expand=True, ipady=7, padx=(0, 10))
         s_ent.bind("<KeyRelease>", lambda e: self._on_lang_search(search_var.get()))
 
+        # Responsive full-width container (uses the main Settings scroll canvas, zero clipping!)
         outer = self.tk.Frame(body, bg=p["card_bg"], highlightbackground=p["card_border"], highlightthickness=1)
         outer.pack(fill="both", expand=True)
+        self._lang_list_frame = outer
+        self._populate_lang_rows()
 
-        canvas = self.tk.Canvas(outer, bg=p["card_bg"], highlightthickness=0, bd=0)
-        sb = self.tk.Scrollbar(outer, orient="vertical", command=canvas.yview)
-        inner = self.tk.Frame(canvas, bg=p["card_bg"])
-        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.create_window((0, 0), window=inner, anchor="nw", width=548)
-        canvas.configure(yscrollcommand=sb.set)
-        canvas.pack(side="left", fill="both", expand=True)
-        sb.pack(side="right", fill="y")
+    def _populate_lang_rows(self) -> None:
+        outer = self._lang_list_frame
+        if not outer or not outer.winfo_exists():
+            return
+        for child in outer.winfo_children():
+            child.destroy()
 
+        p = self.palette
         active_code = self.cfg["language"]
         pinned = set(self.cfg.get("pinned_languages", ["en"]))
         packs = search_packs(self._lang_search_query)
-
-        # Show installed packs first, then remaining catalog
         packs.sort(key=lambda pk: (pk.code != active_code, not is_pack_installed(pk.code, self.models_dir), pk.name))
+
+        if not packs:
+            self.tk.Label(
+                outer, text="No matching languages found.", font=("Segoe UI", 9),
+                fg=p["fg_muted"], bg=p["card_bg"], pady=24,
+            ).pack(fill="x")
+            return
 
         for pack in packs:
             installed = is_pack_installed(pack.code, self.models_dir)
@@ -2592,9 +2787,9 @@ class TinyASRCapsuleApp:
             is_active = pack.code == active_code
             is_pinned = pack.code in pinned
 
-            row = self.tk.Frame(inner, bg=p["card_bg"], padx=10, pady=6)
+            row = self.tk.Frame(outer, bg=p["card_bg"], padx=14, pady=9)
             row.pack(fill="x")
-            self.tk.Frame(inner, bg=p["card_border"], height=1).pack(fill="x", padx=10)
+            self.tk.Frame(outer, bg=p["card_border"], height=1).pack(fill="x", padx=14)
 
             left = self.tk.Frame(row, bg=p["card_bg"])
             left.pack(side="left", fill="x", expand=True)
@@ -2604,7 +2799,7 @@ class TinyASRCapsuleApp:
             self.tk.Label(left, text=sub, font=("Segoe UI", 8), fg=p["accent"] if is_active else p["fg_muted"], bg=p["card_bg"], anchor="w").pack(anchor="w")
 
             right = self.tk.Frame(row, bg=p["card_bg"])
-            right.pack(side="right")
+            right.pack(side="right", padx=(12, 0))
 
             if downloading:
                 self.tk.Label(right, text=self.t("btn_downloading"), font=("Segoe UI", 8), fg=p["accent"], bg=p["card_bg"]).pack(side="right")
@@ -2612,26 +2807,26 @@ class TinyASRCapsuleApp:
                 if not is_active:
                     self.tk.Button(
                         right, text=self.t("btn_delete"), font=("Segoe UI", 8), bg=p["btn_bg"], fg=p["danger"],
-                        bd=0, padx=8, pady=3, cursor="hand2", command=lambda c=pack.code: self._delete_pack(c),
-                    ).pack(side="right", padx=(4, 0))
+                        bd=0, padx=10, pady=4, cursor="hand2", command=lambda c=pack.code: self._delete_pack(c),
+                    ).pack(side="right", padx=(6, 0))
                     self.tk.Button(
                         right, text=self.t("btn_activate"), font=("Segoe UI Semibold", 8), bg=p["accent"], fg="#FFFFFF",
-                        bd=0, padx=10, pady=3, cursor="hand2", command=lambda c=pack.code: self._activate_from_settings(c),
-                    ).pack(side="right", padx=(4, 0))
+                        bd=0, padx=12, pady=4, cursor="hand2", command=lambda c=pack.code: self._activate_from_settings(c),
+                    ).pack(side="right", padx=(6, 0))
                 self.tk.Button(
                     right, text=self.t("btn_pinned") if is_pinned else self.t("btn_pin"), font=("Segoe UI", 8),
                     bg=p["accent_soft"] if is_pinned else p["btn_bg"], fg=p["accent"] if is_pinned else p["fg_muted"],
-                    bd=0, padx=8, pady=3, cursor="hand2", command=lambda c=pack.code: self._toggle_pin(c),
-                ).pack(side="right", padx=(4, 0))
+                    bd=0, padx=10, pady=4, cursor="hand2", command=lambda c=pack.code: self._toggle_pin(c),
+                ).pack(side="right", padx=(6, 0))
             else:
                 self.tk.Button(
                     right, text=self.t("btn_download"), font=("Segoe UI Semibold", 8), bg=p["btn_bg"], fg=p["fg"],
-                    bd=0, padx=10, pady=3, cursor="hand2", command=lambda c=pack.code: self._download_pack(c),
+                    bd=0, padx=12, pady=4, cursor="hand2", command=lambda c=pack.code: self._download_pack(c),
                 ).pack(side="right")
 
     def _on_lang_search(self, query: str) -> None:
         self._lang_search_query = query
-        self._render_settings_body()
+        self._populate_lang_rows()
 
     def _download_pack(self, code: str) -> None:
         if code in self._downloading_codes:
