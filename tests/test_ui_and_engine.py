@@ -8,6 +8,7 @@ import time
 import types
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -318,3 +319,52 @@ def test_english_words_do_not_switch_bangla_dictation_to_the_english_pack(runnin
     finally:
         a._recording = False
     assert started == ["bn", "ar"]
+
+
+def test_commands_survive_small_recognition_mistakes(tmp_path):
+    from voice_accessibility import match_cursor_edit_command
+    from voice_macros import VoiceMacroEngine
+
+    m = VoiceMacroEngine(tmp_path)
+    for said, target in {
+        "Open calculators.": "open_calculator", "Please open the calculator.": "open_calculator", "open note pad": "open_notepad",
+        "ক্যালকুলেটার খোলো।": "open_calculator", "Volume up!": "volume_up", "Volume down.": "volume_down", "ভলিউম কমাও।": "volume_down",
+    }.items():
+        assert m.match(said) is not None and m.match(said).target == target, said
+    for said in ("I need to open calculator later", "Don't open calculator", "close browser", "open calendar", "volume app",
+                 "The volume went down", "lock the door"):
+        assert m.match(said) is None, said
+    assert match_cursor_edit_command("Delete last words.").action == "delete_last_word"
+    assert match_cursor_edit_command("delete the last world war chapter") is None
+
+
+def test_open_any_installed_app_by_name():
+    from voice_match import AppLauncher
+
+    a = AppLauncher({"Google Chrome": "chrome-id", "Word": "word-id", "Blender 5.3": "blender-id", "Uninstall Blender": "bad",
+                     "Cheat Engine": "ce", "Cheat Engine (64-bit)": "ce64", "Visual Studio Code": "code-id"})
+    for said, target in {"Open Chrome.": "chrome-id", "ক্রোম খুলে দাও।": "chrome-id", "ওয়ার্ড খোলো": "word-id", "open blender": "blender-id",
+                         "launch VS Code please": "code-id", "open cheat engine": "ce", "ওপেন করো ইউটিউব": "https://www.youtube.com"}.items():
+        assert a.find(said) is not None and a.find(said)[1] == target, said
+    for said in ("open the door", "Open Chrome and search for shoes today", "chrome is open", "start", "দরজা খোলো", "uninstall blender"):
+        assert a.find(said) is None, said
+
+
+@pytest.mark.parametrize("rate", [16000, 44100, 48000])
+def test_microphone_audio_is_resampled_cleanly(rate):
+    from audio_dsp import StreamResampler
+
+    def run(freq):
+        x = 0.5 * np.sin(2 * np.pi * freq * np.arange(rate) / rate)
+        r, step = StreamResampler(rate), int(rate * 0.16)
+        return np.frombuffer(b"".join(r.process(x[i:i + step]) for i in range(0, rate, step)), "<i2")[800:-800] / 32767.0
+
+    tone = run(1000)
+    assert abs(len(tone) + 1600 - 16000) <= 2
+    spectrum = np.abs(np.fft.rfft(tone * np.hanning(len(tone))))
+    peak = int(spectrum.argmax())
+    assert abs(peak * 16000 / len(tone) - 1000) < 3
+    spectrum[peak - 4:peak + 5] = 0
+    assert spectrum.max() < 0.01 * len(tone) * 0.25
+    if rate > 20000:
+        assert np.abs(run(10000)).max() < 0.005
