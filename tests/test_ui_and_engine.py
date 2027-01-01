@@ -259,6 +259,8 @@ def test_capsule_shapes_resize_the_window(running_app):
         a.root.update()
         sizes[shape] = a.CAPSULE_W
         assert "mic" in a._hitboxes
+    a._set_capsule_shape("normal")
+    assert a.CAPSULE_W <= 180 * a.ui_scale and "menu" in a._hitboxes
     assert sizes["mini_dot"] < sizes["compact"] < sizes["normal"] < sizes["large"]
 
 
@@ -407,3 +409,13 @@ def test_macro_is_added_by_picking_a_name(running_app, monkeypatch):
     assert a.macros.try_execute("Open command prompts.").executed and opened == ["cmd-id"]
     assert a._macro_target("prothomalo.com", []) == ("prothomalo.com", "open_url", "https://prothomalo.com")
     assert a._macro_target("chrome", [])[2] == "chrome-id" and a._macro_target("zzzz", []) is None
+
+
+def test_extension_can_start_dictation_and_switch_language(running_app, monkeypatch):
+    a = running_app[0] if isinstance(running_app, tuple) else running_app
+    hits = []
+    monkeypatch.setattr(a, "toggle_recording", lambda: hits.append("toggle"))
+    monkeypatch.setattr(a, "_post", lambda fn: fn())
+    assert a._bridge_control("start", "") and hits == ["toggle"]
+    assert a._bridge_control("stop", "") and hits == ["toggle"]  # already stopped
+    assert not a._bridge_control("language", "zz")
