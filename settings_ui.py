@@ -7,6 +7,8 @@ position and the field being typed in are kept.
 
 from __future__ import annotations
 
+import re
+import os
 import sys
 import threading
 import webbrowser
@@ -16,6 +18,7 @@ from typing import Any, Callable, Optional
 from audio_dropzone import SUPPORTED_AUDIO_EXTENSIONS, transcribe_audio_file
 from backup_restore import create_backup, restore_backup
 from diagnostics import build_diagnostics_report
+from voice_macros import QUICK_ACTIONS
 from download_models import ensure_pack_downloaded, ensure_tinylid_downloaded, is_tinylid_installed
 from meeting_summary import summarize_transcript
 from mic_calibration import run_live_mic_calibration
@@ -879,19 +882,97 @@ class SettingsUI:
         self._cfg_toggle(c, "voice_macros_enabled", L("Voice macros", "ভয়েস ম্যাক্রো"), "", True)
         k.separator(c, 4)
 
-        def add(tr: str, tg: str) -> None:
-            kind = "open_url" if tg.startswith(("http://", "https://")) else "open_app"
+        self._macro_form(c)
+        for m in self.macros.list_macros():
+            target = m.label if m.action_type in ("builtin", "installed_app") else m.target
+            self._item(c, m.trigger, target, [(L("Delete", "মুছুন"), lambda t=m.trigger: (self.macros.remove_macro(t), self._refresh("rules.commands")), "danger")])
+
+    def _macro_form(self, card: Any) -> None:
+        """What to say, then what it does. Apps are picked by name, so nobody has to look up a path."""
+        k, L = self.kit, self.L
+        picked: dict[str, Any] = {"v": None}
+        k.label(card, L("Add your own", "নিজের কমান্ড যোগ করুন"), 10, True).pack(anchor="w", pady=(k.s(4), k.s(4)))
+        line = k.frame(card)
+        line.pack(fill="x", pady=(0, k.s(6)))
+        side = k.frame(line)
+        side.pack(side="right", padx=(k.s(8), 0))
+        fields = k.frame(line)
+        fields.pack(side="left", fill="x", expand=True)
+        fields.columnconfigure(0, weight=1, uniform="f")
+        fields.columnconfigure(1, weight=1, uniform="f")
+        say = k.entry(fields, L("When I say…", "আমি যখন বলব…"), width=8)
+        do = k.entry(fields, L("Open: app, site or action", "খুলবে: অ্যাপ, সাইট বা কাজ"), width=8)
+        say.grid(row=0, column=0, sticky="ew", padx=(0, k.s(8)))
+        do.grid(row=0, column=1, sticky="ew")
+        found = k.frame(card)
+        found.pack(fill="x", pady=(0, k.s(6)))
+        actions = [(target, L(en, bn)) for target, en, bn in QUICK_ACTIONS]
+
+        def choose(choice: tuple[str, str, str]) -> None:
+            picked["v"] = choice
+            do.set(choice[0])
+            if not say.get():
+                name = choice[0].lower()
+                say.set(name if choice[1] == "builtin" else L(f"open {name}", f"{name} খোলো"))
+            say.entry.focus_set()
+
+        def suggest(_e: Any = None) -> None:
+            if picked["v"] is not None and do.get() != picked["v"][0]:
+                picked["v"] = None
+            for w in found.winfo_children():
+                w.destroy()
+            row, used = None, 0
+            for choice in self.app_launcher.choices(do.get(), actions):
+                if row is None or used > k.s(440):
+                    row, used = k.frame(found), 0
+                    row.pack(fill="x", pady=(0, k.s(4)))
+                text = choice[0] if len(choice[0]) <= 26 else choice[0][:25] + "…"
+                b = k.button(row, text, lambda ch=choice: choose(ch), small=True)
+                b.pack(side="left", padx=(0, k.s(6)))
+                used += b.winfo_reqwidth() + k.s(6)
+
+        def browse() -> None:
+            from tkinter import filedialog
+
+            path = filedialog.askopenfilename(parent=self.settings_win, title=L("Choose an app or file", "অ্যাপ বা ফাইল বাছুন"))
+            if path:
+                choose((path.rsplit("/", 1)[-1], "open_app", path))
+
+        def add(_e: Any = None) -> None:
+            phrase, typed = say.get(), do.get()
+            if not phrase or not typed:
+                (say if not phrase else do).entry.focus_set()
+                self._show_toast(L("Fill in both fields first.", "আগে দুটো ঘরই পূরণ করুন।"), warn=True)
+                return
+            label, kind, target = picked["v"] or self._macro_target(typed, actions) or ("", "", "")
+            if not target:
+                self._show_toast(L("Nothing found with that name. Pick one from the list or use Browse.",
+                                   "এই নামে কিছু পাওয়া যায়নি। তালিকা থেকে বাছুন, অথবা “খুঁজুন” চাপুন।"), warn=True)
+                return
             try:
-                self.macros.add_macro(tr, kind, tg)
+                self.macros.add_macro(phrase, kind, target, label)
                 self._refresh("rules.commands")
             except Exception as exc:
                 self._show_toast(str(exc), warn=True)
 
-        self._pair_form(c, L("Phrase: open mail", "যা বলবেন: মেইল খোলো"), L("https://… or an app's path", "https://… অথবা অ্যাপের পাথ"),
-                        L("+ Add Macro", "+ যোগ করুন"), add)
-        for m in self.macros.list_macros():
-            target = m.label if m.action_type == "builtin" else m.target
-            self._item(c, m.trigger, target, [(L("Delete", "মুছুন"), lambda t=m.trigger: (self.macros.remove_macro(t), self._refresh("rules.commands")), "danger")])
+        k.button(side, L("Browse", "খুঁজুন"), browse).pack(side="left", padx=(0, k.s(6)))
+        k.button(side, L("+ Add Macro", "+ যোগ করুন"), add, "primary").pack(side="left")
+        say.entry.bind("<Return>", lambda e: do.entry.focus_set())
+        do.entry.bind("<Return>", add)
+        do.entry.bind("<KeyRelease>", suggest, add="+")
+        suggest()
+
+    def _macro_target(self, typed: str, actions: list[tuple[str, str]]) -> Optional[tuple[str, str, str]]:
+        """Turn a typed name, link or path into (label, kind, target)."""
+        text = typed.strip().strip('"')
+        if text.startswith(("http://", "https://")):
+            return text, "open_url", text
+        if os.path.exists(text):
+            return os.path.basename(text) or text, "open_app", text
+        if re.fullmatch(r"[\w-]+(\.[\w-]+)+(/\S*)?", text):
+            return text, "open_url", "https://" + text
+        found = self.app_launcher.choices(text, actions, limit=1)
+        return found[0] if found else None
 
     def _page_rules_format(self, body: Any) -> None:
         k, L = self.kit, self.L

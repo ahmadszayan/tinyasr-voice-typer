@@ -15,12 +15,13 @@ from difflib import SequenceMatcher
 from typing import Iterable, Optional
 
 _PUNCT_RE = re.compile(r"[^\w\s\u0980-\u09FF]+|[।॥]", re.UNICODE)
-_POLITE = {"please", "hey", "ok", "okay", "the", "a", "my", "প্লিজ", "প্লীজ", "একটু", "দয়া", "করে"}
-_OPEN_EN = {"open", "launch", "start"}
+_POLITE = {"please", "hey", "ok", "okay", "the", "a", "my", "প্লিজ", "প্লীজ", "একটু", "দয়া", "করে", "আমার", "পিসিতে", "পিসির", "কম্পিউটারে"}
+_OPEN_EN = {"open", "launch", "start", "run"}
 # Longest first, so "ওপেন করো" is removed before "করো" could be mistaken for a name.
 _OPEN_BN = sorted(
     ("খোলো", "খুলো", "খোল", "খুল", "খোলেন", "খুলেন", "খুলুন", "খুলে দাও", "খুলে দেন", "খুলে দিন", "ওপেন করো", "ওপেন কর",
-     "ওপেন করেন", "ওপেন করুন", "ওপেন", "চালু করো", "চালু কর", "চালু করেন", "চালু করুন"),
+     "ওপেন করেন", "ওপেন করুন", "ওপেন", "চালু করো", "চালু কর", "চালু করেন", "চালু করুন",
+     "রান করো", "রান কর", "রান করেন", "রান করুন", "চালাও", "চালান"),
     key=len, reverse=True)
 
 
@@ -95,6 +96,8 @@ _ALIASES = {
     "vs code": "visual studio code", "ফটোশপ": "photoshop", "ব্লেন্ডার": "blender", "ক্যালকুলেটর": "calculator", "নোটপ্যাড": "notepad",
     "ফাইল": "file explorer", "ফাইলস": "file explorer", "files": "file explorer", "explorer": "file explorer", "পেইন্ট": "paint",
     "টার্মিনাল": "terminal", "ইউটিউব": "youtube", "ফেসবুক": "facebook", "জিমেইল": "gmail", "গুগল": "google", "মেসেঞ্জার": "messenger",
+    "কমান্ড প্রম্পট": "command prompt", "কমান্ড প্রম্প্ট": "command prompt", "cmd": "command prompt", "পাওয়ারশেল": "windows powershell",
+    "powershell": "windows powershell", "টাস্ক ম্যানেজার": "task manager", "কন্ট্রোল প্যানেল": "control panel", "স্নিপিং টুল": "snipping tool",
     "চ্যাটজিপিটি": "chatgpt", "ক্লড": "claude", "গিটহাব": "github",
 }
 _SITES = {
@@ -102,7 +105,13 @@ _SITES = {
     "google": "https://www.google.com", "whatsapp": "https://web.whatsapp.com", "messenger": "https://www.messenger.com",
     "chatgpt": "https://chatgpt.com", "claude": "https://claude.ai", "github": "https://github.com", "linkedin": "https://www.linkedin.com",
 }
+_SITE_NAMES = {"youtube": "YouTube", "whatsapp": "WhatsApp", "chatgpt": "ChatGPT", "github": "GitHub", "linkedin": "LinkedIn"}
 _SKIP_APPS = re.compile(r"uninstall|remove|readme|help|manual|documentation|website", re.IGNORECASE)
+
+
+def open_installed_app(app_id: str) -> None:
+    """Open an app from Windows' own app list by its id."""
+    subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + app_id], shell=False)
 
 
 class AppLauncher:
@@ -110,11 +119,42 @@ class AppLauncher:
 
     def __init__(self, apps: Optional[dict[str, str]] = None) -> None:
         self._apps: dict[str, str] = {}
+        self._names: dict[str, str] = {}
         if apps is not None:
             self._set(apps)
 
     def _set(self, apps: dict[str, str]) -> None:
-        self._apps = {normalize(n): i for n, i in apps.items() if n and i and not _SKIP_APPS.search(n)}
+        kept = {n: i for n, i in apps.items() if n and i and not _SKIP_APPS.search(n)}
+        self._names = {normalize(n): n for n in kept}
+        self._apps = {normalize(n): i for n, i in kept.items()}
+
+    def choices(self, typed: str, actions: Iterable[tuple[str, str]] = (), limit: int = 6) -> list[tuple[str, str, str]]:
+        """Things a command can do, as (label, kind, target), best fit for what was typed first."""
+        everything = [(self._names[n], "installed_app", i) for n, i in self._apps.items()]
+        everything += [(_SITE_NAMES.get(n, n.title()), "open_url", u) for n, u in _SITES.items() if n not in self._apps]
+        everything += [(label, "builtin", target) for target, label in actions]
+        q = normalize(typed)
+        if not q:
+            first = ("google chrome", "command prompt", "file explorer", "settings", "youtube", "whatsapp")
+            return sorted((c for c in everything if normalize(c[0]) in first), key=lambda c: first.index(normalize(c[0])))[:limit]
+        alias = best_match(q, _ALIASES)
+        q = normalize(_ALIASES[alias]) if alias else q
+
+        def rank(label: str) -> float:
+            n = normalize(label)
+            if n == q:
+                return 4
+            if n.startswith(q):
+                return 3
+            if any(w.startswith(q) for w in n.split()):
+                return 2
+            if q in n:
+                return 1
+            close = _ratio(q, n)
+            return close if close >= 0.75 else 0
+
+        ranked = sorted(((rank(c[0]), c) for c in everything), key=lambda r: (-r[0], len(r[1][0])))
+        return [c for r, c in ranked if r > 0][:limit]
 
     def load_in_background(self) -> None:
         if sys.platform == "win32":
@@ -154,5 +194,5 @@ class AppLauncher:
         if target.startswith("https://"):
             webbrowser.open(target)
         else:
-            subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + target], shell=False)
+            open_installed_app(target)
         return name

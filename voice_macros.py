@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 
-from voice_match import best_match
+from voice_match import best_match, open_installed_app
 
 _PUNCT_RE = re.compile(r"[^\w\s\u0980-\u09FF]+", re.UNICODE)
 
@@ -37,7 +37,7 @@ def _normalize_phrase(text: str) -> str:
 @dataclass(frozen=True)
 class VoiceMacro:
     trigger: str
-    action_type: str  # "builtin" | "open_url" | "open_app"
+    action_type: str  # "builtin" | "open_url" | "open_app" | "installed_app"
     target: str
     label: str = ""
     enabled: bool = True
@@ -68,6 +68,19 @@ DEFAULT_BUILTIN_MACROS: list[dict] = [
     {"trigger": "ভলিউম কমাও", "action_type": "builtin", "target": "volume_down", "label": "Volume Down", "enabled": True},
     {"trigger": "সাউন্ড বন্ধ করো", "action_type": "builtin", "target": "mute_audio", "label": "Mute / Unmute Audio", "enabled": True},
 ]
+
+
+# What the "+ Add" form offers besides apps and sites: (target, English label, Bangla label).
+QUICK_ACTIONS = [
+    ("volume_up", "Volume up", "ভলিউম বাড়ানো"), ("volume_down", "Volume down", "ভলিউম কমানো"), ("mute_audio", "Mute sound", "সাউন্ড বন্ধ"),
+    ("lock_screen", "Lock screen", "স্ক্রিন লক"),
+]
+if sys.platform == "win32":
+    QUICK_ACTIONS += [
+        ("take_screenshot", "Take a screenshot", "স্ক্রিনশট নেওয়া"), ("show_desktop", "Show desktop", "ডেস্কটপ দেখানো"),
+        ("play_pause", "Play or pause music", "গান চালানো বা থামানো"), ("next_track", "Next song", "পরের গান"),
+    ]
+_WIN_KEYS = {"take_screenshot": (0x5B, 0x10, 0x53), "show_desktop": (0x5B, 0x44), "play_pause": (0xB3,), "next_track": (0xB0,)}
 
 
 def _send_win_vk(vk_code: int) -> None:
@@ -147,6 +160,14 @@ def _execute_builtin(target: str, platform: Optional[str] = None) -> tuple[bool,
             subprocess.Popen(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"], shell=False)
         return True, "Toggled audio mute"
 
+    if target in _WIN_KEYS and plat == "win32":
+        keys = _WIN_KEYS[target]
+        for vk in keys:
+            ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
+        for vk in reversed(keys):
+            ctypes.windll.user32.keybd_event(vk, 0, 2, 0)
+        return True, target.replace("_", " ").capitalize()
+
     return False, f"Unknown built-in action: {target}"
 
 
@@ -211,7 +232,7 @@ class VoiceMacroEngine:
         norm = _normalize_phrase(trigger)
         if not norm:
             raise ValueError("Macro trigger phrase cannot be empty.")
-        if action_type not in ("builtin", "open_url", "open_app"):
+        if action_type not in ("builtin", "open_url", "open_app", "installed_app"):
             raise ValueError(f"Unsupported macro action_type: {action_type}")
         if action_type == "open_url" and not (target.startswith("https://") or target.startswith("http://")):
             raise ValueError("URL macro must start with https:// or http://")
@@ -268,10 +289,16 @@ class VoiceMacroEngine:
                 ok, msg = True, f"Opened {macro.target}"
             elif macro.action_type == "open_app":
                 if os.path.exists(macro.target):
-                    subprocess.Popen([macro.target], shell=False)
+                    if sys.platform == "win32":
+                        os.startfile(macro.target)  # type: ignore[attr-defined]  # also opens folders and documents
+                    else:
+                        subprocess.Popen([macro.target], shell=False)
                     ok, msg = True, f"Launched {Path(macro.target).name}"
                 else:
                     ok, msg = False, f"App path not found: {macro.target}"
+            elif macro.action_type == "installed_app":
+                open_installed_app(macro.target)
+                ok, msg = True, f"Opened {macro.label}"
             else:
                 ok, msg = False, f"Unsupported action type: {macro.action_type}"
             return MacroResult(matched=True, executed=ok, trigger=macro.trigger, label=macro.label, message=msg)
