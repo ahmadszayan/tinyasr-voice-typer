@@ -23,11 +23,12 @@ import queue
 import sys
 import threading
 import time
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 if sys.platform != "win32":
     try:  # Pillow loads this from C, so PyInstaller misses it unless it is named here.
@@ -44,7 +45,7 @@ from asr_engine import (
     unload_native_models,
 )
 from settings_ui import SettingsUI
-from ui_kit import mix
+from ui_kit import mix, render_logo
 from models_catalog import (
     PACK_BY_CODE,
     get_pack,
@@ -676,57 +677,32 @@ def render_capsule_shell(
             disc(x, y, width * u / 2, fill=color)
 
     x, y, r = box["mic"]
-    if "settings" in box:
-        for gx in (16, 21):
-            for gy in (-6, 0, 6):
-                disc(gx * u, h / 2 + gy * u, 1.1 * u, fill=p["fg_subtle"])
-    fill = p["rec_ring"] if recording else (hi if hover == "mic" else p["seg_bg"])
-    if recording and hover == "mic":
-        fill = mix(fill, p["fg"], 0.15)
-    disc(x, y, r * 0.92, fill=fill, outline=fill if recording else p["pill_border"], width=lw(1))
-    fg = "#FFFFFF" if recording else p["fg"]
+    fill, fg = (p["rec_ring"], "#FFFFFF") if recording else (p["accent"], p["accent_fg"])
+    if hover == "mic":
+        fill = mix(fill, fg, 0.16)
+    disc(x, y, r, fill=fill)
     if recording:
-        q = 4.6 * u
-        d.rounded_rectangle([(x - q) * S, (y - q) * S, (x + q) * S, (y + q) * S], radius=1.6 * u * S, fill=fg)
+        q = 4.4 * u
+        d.rounded_rectangle([(x - q) * S, (y - q) * S, (x + q) * S, (y + q) * S], radius=1.8 * u * S, fill=fg)
     else:
-        d.rounded_rectangle([(x - 3 * u) * S, (y - 8.5 * u) * S, (x + 3 * u) * S, (y + 2.5 * u) * S], radius=3 * u * S, fill=fg)
-        d.arc([(x - 6 * u) * S, (y - 6.5 * u) * S, (x + 6 * u) * S, (y + 5.5 * u) * S], 10, 170, fill=fg, width=lw(1.5))
-        line([(x, y + 5.5 * u), (x, y + 8.5 * u)], fg, 1.5)
+        d.rounded_rectangle([(x - 2.8 * u) * S, (y - 8 * u) * S, (x + 2.8 * u) * S, (y + 2 * u) * S], radius=2.8 * u * S, fill=fg)
+        d.arc([(x - 5.6 * u) * S, (y - 6 * u) * S, (x + 5.6 * u) * S, (y + 5 * u) * S], 10, 170, fill=fg, width=lw(1.5))
+        line([(x, y + 5 * u), (x, y + 8 * u)], fg, 1.5)
 
-    if lang_box:
+    if lang_box and hover == "lang":
         x0, y0, x1, y1 = (v * S for v in lang_box)
-        d.rounded_rectangle([x0, y0, x1, y1], radius=(y1 - y0) / 2, fill=hi if hover == "lang" else mix(p["seg_bg"], p["fg"], 0.07))
-    if "settings" in box:
-        x, y, r = box["settings"]
-        if hover == "settings":
+        d.rounded_rectangle([x0, y0, x1, y1], radius=(y1 - y0) / 2, fill=hi)
+    if "menu" in box:
+        x, y, r = box["menu"]
+        if hover == "menu":
             disc(x, y, r, fill=hi)
-        col = p["fg"] if hover == "settings" else p["fg_muted"]
-        for dy, knob in ((-3.2, 2.2), (3.2, -2.2)):  # two sliders
-            line([(x - 6 * u, y + dy * u), (x + 6 * u, y + dy * u)], col, 1.4)
-            disc(x + knob * u, y + dy * u, 2.5 * u, fill=col)
-        x, y, r = box["close"]
-        if hover == "close":
-            disc(x, y, r, fill=hi)
-        col = p["fg"] if hover == "close" else p["fg_muted"]
-        q = 3.6 * u
-        line([(x - q, y - q), (x + q, y + q)], col, 1.5)
-        line([(x + q, y - q), (x - q, y + q)], col, 1.5)
+        for dx in (-4.6, 0, 4.6):
+            disc(x + dx * u, y, 1.45 * u, fill=p["fg"] if hover == "menu" else p["fg_muted"])
     return img.resize((w, h), Image.Resampling.LANCZOS)
 
 
 def render_tray_icon_pil(active: bool = False) -> Image.Image:
-    size = 64
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    bg = (16, 185, 129, 255) if active else (28, 31, 38, 255)
-    ring = (110, 231, 183, 255) if active else (75, 85, 99, 255)
-    draw.ellipse([2, 2, size - 3, size - 3], fill=bg, outline=ring, width=3)
-    fg = (255, 255, 255, 255)
-    draw.rounded_rectangle([24, 14, 40, 36], radius=8, fill=fg)
-    draw.arc([18, 22, 46, 44], start=0, end=180, fill=fg, width=4)
-    draw.line([(32, 44), (32, 51)], fill=fg, width=4)
-    draw.line([(24, 51), (40, 51)], fill=fg, width=4)
-    return img
+    return render_logo(64, "#D96B52", "#A84B36", cursor="#FFFFFF") if active else render_logo(64)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -872,6 +848,63 @@ def apply_win32_noactivate(hwnd: int) -> None:
         )
     except Exception:
         pass
+
+
+def paint_layered_window(hwnd: int, img: Image.Image, opacity: float) -> bool:
+    """Show an RGBA image as the whole window with per-pixel transparency, so curved edges are smooth."""
+    try:
+        from ctypes import wintypes as wt
+
+        class BitmapInfo(ctypes.Structure):
+            _fields_ = [("size", wt.DWORD), ("w", wt.LONG), ("h", wt.LONG), ("planes", wt.WORD), ("bits", wt.WORD),
+                        ("rest", wt.DWORD * 6)]
+
+        class Blend(ctypes.Structure):
+            _fields_ = [("op", ctypes.c_ubyte), ("flags", ctypes.c_ubyte), ("alpha", ctypes.c_ubyte), ("fmt", ctypes.c_ubyte)]
+
+        user32, gdi = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
+        P = ctypes.c_void_p
+        user32.GetWindowLongW.argtypes = [P, ctypes.c_int]
+        user32.SetWindowLongW.argtypes = [P, ctypes.c_int, wt.LONG]
+        user32.GetDC.argtypes, user32.GetDC.restype = [P], P
+        user32.ReleaseDC.argtypes = [P, P]
+        user32.UpdateLayeredWindow.argtypes = [P, P, P, P, P, P, wt.DWORD, P, wt.DWORD]
+        gdi.CreateCompatibleDC.argtypes, gdi.CreateCompatibleDC.restype = [P], P
+        gdi.CreateDIBSection.argtypes, gdi.CreateDIBSection.restype = [P, P, wt.UINT, P, P, wt.DWORD], P
+        gdi.SelectObject.argtypes, gdi.SelectObject.restype = [P, P], P
+        gdi.DeleteObject.argtypes = gdi.DeleteDC.argtypes = [P]
+
+        style = user32.GetWindowLongW(hwnd, -20)
+        if not style & 0x80000:  # WS_EX_LAYERED
+            user32.SetWindowLongW(hwnd, -20, style | 0x80000)
+        w, h = img.size
+        data = img.convert("RGBa").tobytes("raw", "BGRa")
+        screen = user32.GetDC(None)
+        mem = gdi.CreateCompatibleDC(screen)
+        info, bits = BitmapInfo(40, w, -h, 1, 32), P()
+        bmp = gdi.CreateDIBSection(mem, ctypes.byref(info), 0, ctypes.byref(bits), None, 0)
+        try:
+            if not bmp:
+                return False
+            ctypes.memmove(bits, data, len(data))
+            old = gdi.SelectObject(mem, bmp)
+            size, src = wt.SIZE(w, h), wt.POINT(0, 0)
+            blend = Blend(0, 0, round(255 * opacity), 1)
+            ok = user32.UpdateLayeredWindow(hwnd, screen, None, ctypes.byref(size), mem, ctypes.byref(src), 0, ctypes.byref(blend), 2)
+            gdi.SelectObject(mem, old)
+            return bool(ok)
+        finally:
+            if bmp:
+                gdi.DeleteObject(bmp)
+            gdi.DeleteDC(mem)
+            user32.ReleaseDC(None, screen)
+    except Exception:
+        return False
+
+
+@lru_cache(maxsize=16)
+def _capsule_font(px: int, bold: bool) -> Any:
+    return ImageFont.truetype("seguisb.ttf" if bold else "segoeui.ttf", px)
 
 
 def show_win32_noactivate(hwnd: int) -> None:
@@ -1046,8 +1079,8 @@ def list_input_microphones() -> list[str]:
 # ─────────────────────────────────────────────────────────────────────────────
 
 class TinyASRCapsuleApp(SettingsUI):
-    CAPSULE_W = 296
-    CAPSULE_H = 48
+    CAPSULE_W = 172
+    CAPSULE_H = 42
     THEMES = THEMES
     list_microphones = staticmethod(list_input_microphones)
     format_key_event = staticmethod(format_tk_key_event)
@@ -1104,7 +1137,7 @@ class TinyASRCapsuleApp(SettingsUI):
             DualLanguageOrchestrator(self.models_dir) if self.backend == "rust" else None
         )
         self.cli_session: Optional[TinyASRStreamSession] = None
-        self._session_pcm_buf: bytearray = bytearray()
+        self._clip: Optional[dict[str, Any]] = None  # this dictation's sound and words, if training is on
         self._update_info: Any = None
         self._update_status: str = ""
         self.typer = WindowsTyper(
@@ -1119,7 +1152,7 @@ class TinyASRCapsuleApp(SettingsUI):
         self._audio_stream: Any = None
         self._audio_rate = 16000
         self._rms_level = 0.0
-        self._eq_bars = [0.15] * 7
+        self._eq_bars = [0.15] * 9
         self._speech_detected = False
         self._last_voice_ts = 0.0
         self._session_id = 0
@@ -1176,6 +1209,7 @@ class TinyASRCapsuleApp(SettingsUI):
         )
         self.root.geometry(f"{self.CAPSULE_W}x{self.CAPSULE_H}+{x}+{y}")
 
+        self._layered = IS_WINDOWS  # smooth per-pixel edges; cleared if Windows refuses
         self.canvas = tk.Canvas(
             self.root,
             width=self.CAPSULE_W,
@@ -1186,7 +1220,8 @@ class TinyASRCapsuleApp(SettingsUI):
         )
         self.canvas.pack(fill="both", expand=True)
         if IS_WINDOWS:
-            self.root.wm_attributes("-transparentcolor", self.palette["key_bg"])
+            if not self._layered:
+                self.root.wm_attributes("-transparentcolor", self.palette["key_bg"])
 
         self._drag_origin: Optional[tuple[int, int, int, int]] = None
         self._dragged = False
@@ -1277,13 +1312,32 @@ class TinyASRCapsuleApp(SettingsUI):
                         "version": APP_VERSION,
                         "language": self.cfg.get("language", "en"),
                         "recording": self._recording,
+                        "language_name": get_pack(self.cfg.get("language", "en")).name,
+                        "languages": [{"code": c, "name": get_pack(c).name} for c in self.cfg["pinned_languages"]
+                                      if c in PACK_BY_CODE and is_pack_installed(c, self.models_dir)],
+                        "hotkey": self.cfg["hotkey"],
+                        "ui_language": self.cfg.get("ui_language", "en"),
                         "total_words": self.stats.snapshot().total_words,
                         "minutes_saved": self.stats.snapshot().minutes_saved,
                     },
                 )
+                self.local_bridge.control = self._bridge_control
                 self.local_bridge.start()
             except Exception:
                 self.local_bridge = None
+
+    def _bridge_control(self, action: str, value: str) -> bool:
+        """Start/stop or change language for the browser extension. Called on the bridge thread."""
+        if action in ("start", "stop", "toggle"):
+            def run() -> None:
+                if action == "toggle" or (action == "start") != self._recording:
+                    self.toggle_recording()
+            self._post(run)
+            return True
+        if action == "language" and value in self.cfg["pinned_languages"] and is_pack_installed(value, self.models_dir):
+            self._post(lambda: self.set_active_language(value))
+            return True
+        return False
 
     def _reload_everything(self) -> None:
         """Re-read settings and stores from disk after a restore."""
@@ -1313,7 +1367,8 @@ class TinyASRCapsuleApp(SettingsUI):
             self.canvas.configure(bg=self.palette["key_bg"])
         if IS_WINDOWS:
             try:
-                self.root.wm_attributes("-transparentcolor", self.palette["key_bg"])
+                if not self._layered:
+                    self.root.wm_attributes("-transparentcolor", self.palette["key_bg"])
             except Exception:
                 pass
 
@@ -1352,6 +1407,8 @@ class TinyASRCapsuleApp(SettingsUI):
         self._opacity = disp.clamped_opacity()
 
     def _apply_opacity(self) -> None:
+        if self._layered:
+            return  # painted together with the capsule
         try:
             self.root.attributes("-alpha", self._opacity)
         except Exception:
@@ -1387,57 +1444,102 @@ class TinyASRCapsuleApp(SettingsUI):
         dot = self.cfg.get("capsule_mode") == "mini_dot"
         W, H = self.CAPSULE_W, self.CAPSULE_H
         cy = H / 2
-        z = H / (48 * u) if not dot else 42 / 48        # icon size follows capsule height
+        z = H / (42 * u)                     # contents scale with the capsule height
         px = lambda v: v * u * z
+        rec = self._recording
 
-        mic_x = W / 2 if dot else px(44)
-        box = {"mic": (mic_x, cy, px(17))}
+        box = {"mic": (W / 2 if dot else px(21), cy, px(15))}
+        self._hitboxes = {}
         if not dot:
-            box["close"] = (W - px(21), cy, px(11))
-            box["settings"] = (W - px(47), cy, px(12))
-            pill_r = W - px(66)
-            pill_l = pill_r - px(46)
-            self._hitboxes = {"lang": (pill_l, cy - px(13), pill_r, cy + px(13))}
-        else:
-            self._hitboxes = {}
+            right = W - px(10)
+            if not rec:
+                box["menu"] = (W - px(21), cy, px(12))
+                right = W - px(36)
+                self._hitboxes["lang"] = (px(40), cy - px(13), right, cy + px(13))
         self._hitboxes.update({k: (x - r, y - r, x + r, y + r) for k, (x, y, r) in box.items()})
 
-        key = (W, H, dot, self._recording, self._hover, self.cfg["theme"])
+        key = (W, H, dot, rec, self._hover, self.cfg["theme"])
         if getattr(self, "_shell_key", None) != key:
             self._shell_key = key
-            self._pill_img_ref = self.ImageTk.PhotoImage(
-                render_capsule_shell(W, H, p, box, None if dot else self._hitboxes["lang"], self._recording, self._hover, u * z))
+            self._shell_img = render_capsule_shell(W, H, p, box, self._hitboxes.get("lang"), rec, self._hover, u * z)
+            self._pill_img_ref = self.ImageTk.PhotoImage(self._shell_img)
         c.delete("all")
         c.create_image(0, 0, anchor="nw", image=self._pill_img_ref)
-        self._bar_ids: list[int] = []
+        self._texts: list[tuple] = []
+        self._wave_box = self._timer_id = None
+        if not rec:
+            self._rec_started = 0.0
+        elif not getattr(self, "_rec_started", 0.0):
+            self._rec_started = time.monotonic()
         if dot:
+            self._paint_layered()
             return
 
         k = self._make_kit()
-        small = W / u < 260
-        f1, f2 = k.font(9, True), k.font(8)
-        tx, room = px(70), int(self._hitboxes["lang"][0] - px(70) - px(8))
-        if self._recording:
-            n, step, bw = 7, px(6.5), px(3)
-            for i in range(n):
-                self._bar_ids.append(c.create_rectangle(tx + i * step, cy - 2, tx + i * step + bw, cy + 2, fill=p["rec_ring"], outline=""))
-            if not small:
-                lx = tx + n * step + px(6)
-                c.create_text(lx, cy, text=self._fit_text(self.t("listening"), f1, int(room - n * step - px(6))), fill=p["fg"], font=f1, anchor="w")
-            self._update_bars()
+        f1, f2 = k.font(10 if z > 0.95 else 9, True), k.font(9 if z > 0.95 else 8)
+        if rec:
+            self._texts = [[W - px(14), "0:00", f2, p["fg_muted"], "rm"]]
+            self._timer_id = c.create_text(W - px(14), cy, text="0:00", fill=p["fg_muted"], font=f2, anchor="e")
+            self._wave_box = (round(px(44)), round(cy - px(12)), round(W - px(14) - k.s(34)), round(cy + px(12)))
+            self._draw_wave()
         else:
+            x0, _, x1, _ = self._hitboxes["lang"]
             pack = get_pack(self.cfg["language"])
-            c.create_text(tx, cy - px(7), text=self._fit_text(pack.name, f1, room), fill=p["fg"], font=f1, anchor="w")
-            c.create_text(tx, cy + px(8), text=self._fit_text(self.cfg["hotkey"], f2, room), fill=p["fg_muted"], font=f2, anchor="w")
-        x0, _, x1, _ = self._hitboxes["lang"]
-        c.create_text((x0 + x1) / 2, cy, text=get_pack(self.cfg["language"]).short, fill=p["fg"], font=f1)
+            room = int(x1 - x0 - px(16))
+            name = pack.name.split(" (")[0]
+            if self._fit_text(name, f1, room) != name:
+                name = pack.short
+            name = self._fit_text(name, f1, room)
+            self._texts = [[x0 + px(8), name, f1, p["fg"], "lm"]]
+            c.create_text(x0 + px(8), cy, text=name, fill=p["fg"], font=f1, anchor="w")
+            self._paint_layered()
 
-    def _update_bars(self) -> None:
-        cy, top = self.CAPSULE_H / 2, self.CAPSULE_H * 0.23
-        for item, lvl in zip(self._bar_ids, self._eq_bars):
-            x0, _, x1, _ = self.canvas.coords(item)
-            half = max(1.5, lvl * top)
-            self.canvas.coords(item, x0, cy - half, x1, cy + half)
+    def _paint_layered(self, wave: Optional[Image.Image] = None) -> None:
+        """Windows: put the finished capsule on screen with smooth edges. Falls back to the canvas."""
+        if not self._layered:
+            return
+        im = self._shell_img.copy()
+        if wave is not None:
+            im.paste(wave, self._wave_box[:2])
+        try:
+            d = ImageDraw.Draw(im)
+            pt = float(self.root.tk.call("tk", "scaling"))
+            for x, text, font, color, anchor in self._texts:
+                d.text((x, im.height / 2), text, fill=color, font=_capsule_font(round(font[1] * pt), "Semibold" in font[0] or "bold" in font), anchor=anchor)
+            done = paint_layered_window(self._get_hwnd(self.root), im, self._opacity)
+        except Exception:
+            done = False
+        if not done:
+            self._layered = False
+            self.root.wm_attributes("-transparentcolor", self.palette["key_bg"])
+            self._apply_opacity()
+
+    def _draw_wave(self) -> None:
+        """Live voice bars, drawn at 4x on top of the capsule so they stay smooth."""
+        if not getattr(self, "_wave_box", None):
+            return
+        x0, y0, x1, y1 = self._wave_box
+        w, h, n = x1 - x0, y1 - y0, len(self._eq_bars)
+        im = self._shell_img.crop(self._wave_box).resize((w * 4, h * 4))
+        d = ImageDraw.Draw(im)
+        step = w * 4 / n
+        bw = step * 0.46
+        for i, lvl in enumerate(self._eq_bars):
+            edge = 1 - 0.45 * abs(i - (n - 1) / 2) / ((n - 1) / 2)
+            half = max(bw / 2, lvl * edge * h * 2)
+            x = step * (i + 0.5)
+            d.rounded_rectangle([x - bw / 2, h * 2 - half, x + bw / 2, h * 2 + half], radius=bw / 2, fill=self.palette["rec_ring"])
+        im = im.resize((w, h), Image.Resampling.LANCZOS)
+        s = int(time.monotonic() - self._rec_started)
+        clock = f"{s // 60}:{s % 60:02d}"
+        if self._layered:
+            self._texts[0][1] = clock
+            self._paint_layered(im)
+            return
+        self._wave_img = self.ImageTk.PhotoImage(im)
+        self.canvas.delete("wave")
+        self.canvas.create_image(x0, y0, anchor="nw", image=self._wave_img, tags="wave")
+        self.canvas.itemconfigure(self._timer_id, text=clock)
 
     def _set_hover(self, name: Optional[str]) -> None:
         if name != self._hover:
@@ -1548,10 +1650,8 @@ class TinyASRCapsuleApp(SettingsUI):
             self.toggle_recording()
         elif hit == "lang":
             self.cycle_language()
-        elif hit == "settings":
-            self.open_settings()
-        elif hit == "close":
-            self._on_capsule_close()
+        elif hit == "menu":
+            self._open_capsule_menu(event)
 
     # ── Language Switching & Per-App Auto Language ──────────────────────────
 
@@ -1626,7 +1726,8 @@ class TinyASRCapsuleApp(SettingsUI):
         self._speech_detected = False
         self._clip_warned = False
         self._last_voice_ts = time.monotonic()
-        self._session_pcm_buf.clear()
+        keep = self.cfg.get("save_training_audio", False) and not self.cfg.get("incognito_mode", False)
+        self._clip = {"pcm": bytearray(), "texts": [], "lang": code} if keep and not self._meeting_mode else None
         self.noise_filter.preset = self.cfg.get("noise_filter", "balanced")
         self.noise_filter.reset()
         self._lid_buf.clear()
@@ -1649,6 +1750,9 @@ class TinyASRCapsuleApp(SettingsUI):
             play_sound_cue(True, float(self.cfg.get("sound_cue_volume", 0.35)), str(self.cfg.get("custom_cue_wav", "")))
         self.audio_ducker.enabled = bool(self.cfg.get('auto_audio_ducking', True)) and not self._meeting_mode
         self.audio_ducker.duck()
+        # A short silence first: the engine often mishears the first word when sound starts at once.
+        with self._feed_lock:
+            self._push_audio(b"\0" * 9600)
         if preroll:
             self._feed(preroll)
         self.audio_watchdog.heartbeat()
@@ -1658,6 +1762,15 @@ class TinyASRCapsuleApp(SettingsUI):
     def _start_engine(self, code: str) -> None:
         sid = self._session_id
         put = self._ui_queue.put
+        clip = self._clip
+        if clip is not None:
+            clip["lang"], clip["texts"] = code, []
+        heard = clip["texts"] if clip is not None else []
+
+        def commit(txt: str, lang: str = code) -> None:
+            heard.append(txt)
+            put(("commit", txt, lang))
+
         partial = lambda txt: put(("partial", txt, sid))
         error = lambda msg: put(("error", msg, sid))
         if self.warm_daemon is not None:
@@ -1665,28 +1778,36 @@ class TinyASRCapsuleApp(SettingsUI):
             if self.cfg.get("dual_model_enabled", False) and self.dual_daemon is not None and is_pack_installed(sec, self.models_dir):
                 self.dual_daemon.start_session(
                     primary_lang=code, secondary_lang=sec, on_partial=partial,
-                    on_commit=lambda txt, chosen: put(("commit", txt, chosen)), on_error=error)
+                    on_commit=commit, on_error=error)
                 return
             self.warm_daemon.start_session(
                 lang_code=code, on_ready=lambda: None, on_partial=partial,
-                on_commit=lambda txt: put(("commit", txt, code)), on_error=error)
+                on_commit=commit, on_error=error)
             return
         self.cli_session = TinyASRStreamSession(
             language=code, models_dir=self.models_dir, on_partial=partial,
-            on_commit=lambda txt: put(("commit", txt, code)), on_error=error)
+            on_commit=commit, on_error=error)
         self.cli_session.start()
 
     def _stop_engine(self, flush: bool) -> None:
+        clip = self._clip if flush else None
+
+        def keep() -> None:
+            """Once the last words are in, save the recording next to exactly what was heard in it."""
+            if clip is not None:
+                self.trainer.add_clip(bytes(clip["pcm"]), " ".join(clip["texts"]), clip["lang"])
+                self._post(lambda: self._refresh("tools.training"))
+
         if self.dual_daemon is not None and self.dual_daemon._active:
-            self._bg(lambda: self.dual_daemon.stop_session(flush))
+            self._bg(lambda: (self.dual_daemon.stop_session(flush), keep()))
         elif self.warm_daemon is not None:
             if flush:
-                self._bg(lambda: self.warm_daemon.stop_session(True))
+                self._bg(lambda: (self.warm_daemon.stop_session(True), keep()))
             else:
                 self.warm_daemon.stop_session(False)
         elif self.cli_session is not None:
             sess, self.cli_session = self.cli_session, None
-            self._bg(lambda: sess.stop(flush))
+            self._bg(lambda: (sess.stop(flush), clip and sess.done.wait(15), keep()))
 
     def _push_audio(self, pcm: bytes) -> None:
         if self.dual_daemon is not None and self.dual_daemon._active:
@@ -1749,8 +1870,9 @@ class TinyASRCapsuleApp(SettingsUI):
                             self._ui_queue.put(("toast", self.L("Your microphone is too loud. Move back a little.",
                                                                 "মাইকে আওয়াজ বেশি জোরে আসছে। একটু দূর থেকে বলুন।"), True))
                     pcm = resampler.process(mono)
-                    if self.cfg.get("save_training_audio", False) and len(self._session_pcm_buf) < 1_920_000:
-                        self._session_pcm_buf.extend(pcm)
+                    clip = self._clip
+                    if clip is not None and len(clip["pcm"]) <= LocalTrainer.MAX_BYTES:
+                        clip["pcm"].extend(pcm)
                     self._feed(pcm)
                     if hands_free and self.hands_free.feed_rms(rms, frame_ms).action == "commit":
                         self._ui_queue.put(("hands_free_stop",))
@@ -1781,7 +1903,7 @@ class TinyASRCapsuleApp(SettingsUI):
         self._recording = False
         self._ptt_vk = 0
         self._rms_level = 0.0
-        self._eq_bars = [0.15] * 7
+        self._eq_bars = [0.15] * 9
 
         if self._audio_stream is not None:
             try:
@@ -2101,11 +2223,11 @@ class TinyASRCapsuleApp(SettingsUI):
         if self._recording:
             base = self._rms_level
             now = time.monotonic()
-            for i in range(7):
+            for i in range(len(self._eq_bars)):
                 wave = 0.25 + 0.75 * abs(math.sin(now * 8.0 + i * 0.85))
                 target = max(0.16, min(1.0, base * wave + 0.12))
                 self._eq_bars[i] = self._eq_bars[i] * 0.55 + target * 0.45
-            self._update_bars()
+            self._draw_wave()
             self._maybe_detect_language()
             if self.cfg.get("auto_reconnect_mic", True) and self.audio_watchdog.check_and_recover(True):
                 self._reconnect_mic()
@@ -2311,6 +2433,7 @@ class TinyASRCapsuleApp(SettingsUI):
             self._save_config()
             self._start_engine(code)
             with self._feed_lock:
+                self._push_audio(b"\0" * 9600)
                 self._push_audio(bytes(self._lid_buf))
                 self._lid_state = "done"
                 self._lid_buf.clear()

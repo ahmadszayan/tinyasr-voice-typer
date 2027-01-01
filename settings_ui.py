@@ -25,7 +25,9 @@ from mic_calibration import run_live_mic_calibration
 from models_catalog import PACK_BY_CODE, delete_pack_files, get_pack, is_pack_installed, search_packs
 from quick_tour import get_tour_steps
 from startup_win import set_startup_enabled
-from ui_kit import Kit
+from PIL import ImageTk
+
+from ui_kit import Kit, render_logo
 from updater import apply_windows_update_and_restart, check_for_updates, download_and_stage_update
 from version import APP_VERSION, GITHUB_REPO
 
@@ -36,6 +38,7 @@ SECTIONS: tuple[tuple[str, str, str, tuple[tuple[str, str, str], ...]], ...] = (
         ("transcribe", "Audio to text", "অডিও থেকে লেখা"),
         ("templates", "Templates", "টেমপ্লেট"),
         ("history", "History", "হিস্ট্রি"),
+        ("training", "Training data", "ট্রেনিং ডেটা"),
     )),
     ("rules", "Smart Rules", "স্মার্ট রুলস", (
         ("words", "Words", "শব্দ ও বানান"),
@@ -49,6 +52,14 @@ SECTIONS: tuple[tuple[str, str, str, tuple[tuple[str, str, str], ...]], ...] = (
         ("about", "About", "পরিচিতি"),
     )),
 )
+
+_INTRO = {
+    "home": ("Speak in any app. Everything stays on this computer.", "যেকোনো অ্যাপে বলুন। সবকিছু এই কম্পিউটারেই থাকে।"),
+    "languages": ("Download a language once and use it without internet.", "একবার ডাউনলোড করুন, এরপর ইন্টারনেট ছাড়াই চলবে।"),
+    "tools": ("Turn recordings into text and find what you said before.", "রেকর্ডিং থেকে লেখা নিন, আগের লেখা খুঁজুন।"),
+    "rules": ("Teach it your words, commands and writing style.", "আপনার শব্দ, কমান্ড আর লেখার ধরন শিখিয়ে দিন।"),
+    "settings": ("Look, shortcuts, microphone and privacy.", "চেহারা, শর্টকাট, মাইক আর প্রাইভেসি।"),
+}
 
 # Older names other parts of the app (tray, tour, tests) still use.
 _ALIASES = {
@@ -155,12 +166,17 @@ class SettingsUI:
         side = self.tk.Frame(win, bg=p["sidebar_bg"], width=k.s(204))
         side.pack(side="left", fill="y")
         side.pack_propagate(False)
-        k.label(side, "TinyASR", 15, True).pack(fill="x", padx=k.s(22), pady=(k.s(22), 0))
-        k.label(side, self.L("Offline voice typing", "অফলাইন ভয়েস টাইপিং"), 9, fg=p["fg_muted"]).pack(
-            fill="x", padx=k.s(22), pady=(k.s(2), k.s(18)))
+        brand = k.frame(side)
+        brand.pack(fill="x", padx=k.s(18), pady=(k.s(20), k.s(20)))
+        self._logo_img = ImageTk.PhotoImage(render_logo(k.s(36)), master=win)
+        self.tk.Label(brand, image=self._logo_img, bg=p["sidebar_bg"], bd=0).pack(side="left", padx=(0, k.s(10)))
+        words = k.frame(brand)
+        words.pack(side="left")
+        k.label(words, "TinyASR", 13, True).pack(anchor="w")
+        k.label(words, self.L("Offline voice typing", "অফলাইন ভয়েস টাইপিং"), 8, fg=p["fg_muted"]).pack(anchor="w")
         self._nav = {}
         for key, en, bn, _subs in SECTIONS:
-            b = k.button(side, self.L(en, bn), lambda key=key: self._go(key), "ghost", min_width=180, align="left")
+            b = k.button(side, self.L(en, bn), lambda key=key: self._go(key), "ghost", min_width=180, align="left", icon=key)
             b.pack(padx=k.s(12), pady=k.s(2), anchor="w")
             self._nav[key] = b
         k.label(side, f"v{APP_VERSION}", 9, fg=p["fg_muted"]).pack(side="bottom", fill="x", padx=k.s(22), pady=k.s(16))
@@ -195,7 +211,8 @@ class SettingsUI:
         head.pack(fill="x")
         hin = self.tk.Frame(head, bg=p["win_bg"])
         hin.pack(fill="x", padx=k.s(28), pady=(k.s(22), k.s(14)))
-        k.label(hin, self.L(sec[1], sec[2]), 17, True).pack(side="left")
+        k.label(hin, self.L(sec[1], sec[2]), 20, True).pack(fill="x")
+        k.label(hin, self.L(*_INTRO[sec[0]]), 10, fg=p["fg_muted"]).pack(fill="x", pady=(k.s(2), 0))
         subs = sec[3]
         if subs:
             cur = self._subtab.setdefault(sec[0], subs[0][0])
@@ -258,7 +275,7 @@ class SettingsUI:
 
     def _heading(self, parent: Any, text: str, desc: str = "") -> None:
         k = self.kit
-        k.label(parent, text, 11, True).pack(fill="x", pady=(k.s(8), k.s(2) if desc else k.s(8)))
+        k.label(parent, text, 12, True).pack(fill="x", pady=(k.s(14), k.s(2) if desc else k.s(10)))
         if desc:
             k.label(parent, desc, 9, fg=self.palette["fg_muted"], wrap=True).pack(fill="x", pady=(0, k.s(8)))
 
@@ -332,13 +349,13 @@ class SettingsUI:
                           L("Your settings, words and language packs are kept.", "আপনার সেটিংস, শব্দ আর ভাষার প্যাক ঠিক থাকবে।"))
             k.button(right, L("See update", "আপডেট দেখুন"), lambda: self._go("settings", "about"), "primary").pack()
 
-        c = k.card(body, pad=20)
+        c = k.card(body, pad=24, tint=True)
         if ready:
             right = k.frame(c)
             right.pack(side="right", padx=(k.s(16), 0))
             self._home_mic = k.button(right, self._mic_label(), self.toggle_recording, "primary", min_width=120)
             self._home_mic.pack()
-            k.label(c, L(f"Press {self.cfg['hotkey']} and speak", f"{self.cfg['hotkey']} চেপে কথা বলুন"), 14, True).pack(fill="x")
+            k.label(c, L(f"Press {self.cfg['hotkey']} and speak", f"{self.cfg['hotkey']} চেপে কথা বলুন"), 17, True).pack(fill="x")
             k.label(c, L("The text appears where your cursor is, in any app. Press it again to stop.",
                          "যেখানে কার্সর আছে সেখানেই লেখা উঠবে, যেকোনো অ্যাপে। থামাতে আবার চাপুন।"),
                     10, fg=p["fg_muted"], wrap=True).pack(fill="x", pady=(k.s(4), 0))
@@ -351,7 +368,7 @@ class SettingsUI:
                 lambda: self._download_pack(code), "primary", min_width=130)
             b.pack()
             b.set_enabled(not busy)
-            k.label(c, L(f"Download {pack.name} to start", f"শুরু করতে {pack.native_name} ডাউনলোড করুন"), 14, True).pack(fill="x")
+            k.label(c, L(f"Download {pack.name} to start", f"শুরু করতে {pack.native_name} ডাউনলোড করুন"), 17, True).pack(fill="x")
             k.label(c, L("One download. After that it works without internet.", "একবারই ডাউনলোড। এরপর ইন্টারনেট ছাড়াই চলবে।"),
                     10, fg=p["fg_muted"], wrap=True).pack(fill="x", pady=(k.s(4), 0))
 
@@ -380,7 +397,7 @@ class SettingsUI:
             cell = self.tk.Frame(row, bg=p["win_bg"])
             cell.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else k.s(6), 0 if i == 2 else k.s(6)))
             t = k.card(cell)
-            k.label(t, num, 16, True).pack(fill="x")
+            k.label(t, num, 20, True).pack(fill="x")
             k.label(t, cap, 9, fg=p["fg_muted"]).pack(fill="x")
 
         c = k.card(body)
@@ -504,7 +521,7 @@ class SettingsUI:
                 self._dl_labels[x.code] = b
             elif have[x.code]:
                 if x.code != active:
-                    k.button(btns, L("Use", "ব্যবহার"), lambda c_=x.code: self._activate_from_settings(c_), "primary", small=True).pack(side="right", padx=(k.s(6), 0))
+                    k.button(btns, L("Use", "ব্যবহার"), lambda c_=x.code: self._activate_from_settings(c_), small=True).pack(side="right", padx=(k.s(6), 0))
                     k.button(btns, L("Remove", "মুছুন"), lambda c_=x.code: self._delete_pack(c_), "danger", small=True).pack(side="right", padx=(k.s(6), 0))
                     k.button(btns, L("Unpin", "আনপিন") if x.code in pinned else L("Pin", "পিন"),
                              lambda c_=x.code: self._toggle_pin(c_), small=True).pack(side="right")
@@ -787,6 +804,62 @@ class SettingsUI:
             name = get_pack(e.language).name if e.language in PACK_BY_CODE else e.language
             k.label(txt, f"{e.timestamp[:16].replace('T', '  ')}  ·  {name}", 9, fg=p["fg_muted"]).pack(fill="x", pady=(k.s(2), 0))
 
+    def _page_tools_training(self, body: Any) -> None:
+        k, p, L = self.kit, self.palette, self.L
+        refresh = lambda: self._refresh("tools.training")
+        c = k.card(body)
+        self._cfg_toggle(c, "save_training_audio", L("Keep my recordings", "আমার রেকর্ডিং রাখুন"),
+                         L("Saves each dictation up to 30 seconds with its text, on this computer only. Nothing is ever sent by itself.",
+                           "৩০ সেকেন্ড পর্যন্ত প্রতিটা কথা আর তার লেখা শুধু এই কম্পিউটারে থাকে। নিজে থেকে কোথাও যায় না।"))
+        clips = self.trainer.clips()
+        ready = [r for r in clips if r["reviewed"]]
+        todo = [r for r in clips if not r["reviewed"]]
+        k.separator(c, 2)
+        mins = sum(r["seconds"] for r in ready) / 60
+        right = k.row(c, L(f"{len(ready)} checked, {mins:.1f} minutes", f"{len(ready)}টা দেখা হয়েছে, {mins:.1f} মিনিট"),
+                      L("Save them as one file to train a better language pack.", "একটা ফাইলে সেভ করে ভাষার প্যাক ট্রেন করা যায়।"))
+
+        def export() -> None:
+            out = self._ask_save(".zip", "tinyasr-training.zip")
+            if out:
+                n = self.trainer.export_training_zip(out)
+                self._show_toast(L(f"Saved {n} recordings", f"{n}টা রেকর্ডিং সেভ হয়েছে"))
+
+        b = k.button(right, L("Save file", "ফাইল সেভ করুন"), export, "primary" if ready else "secondary")
+        b.pack()
+        b.set_enabled(bool(ready))
+
+        self._heading(body, L(f"To check ({len(todo)})", f"দেখা বাকি ({len(todo)})"),
+                      L("Listen, correct the text so it is exactly what you said, then press Correct.",
+                        "শুনুন, যা বলেছেন হুবহু সেটা লিখুন, তারপর ঠিক আছে চাপুন।"))
+        c = k.card(body)
+        if not todo:
+            k.label(c, L("Nothing to check.", "দেখার মতো কিছু নেই।") if self.cfg.get("save_training_audio") else
+                    L("Turn on Keep my recordings, then dictate as usual.", "উপরে রেকর্ডিং রাখা চালু করুন, তারপর স্বাভাবিকভাবে কথা বলুন।"),
+                    10, fg=p["fg_muted"]).pack(pady=k.s(18))
+        for i, r in enumerate(todo[:20]):
+            if i:
+                k.separator(c, 6)
+            line = k.frame(c)
+            line.pack(fill="x", pady=k.s(4))
+            k.button(line, L("Play", "শুনুন"), lambda r=r: self._play_clip(r), small=True).pack(side="left", padx=(0, k.s(8)))
+            k.button(line, L("Delete", "মুছুন"), lambda r=r: (self.trainer.delete_clip(r["id"]), refresh()), "danger", small=True).pack(side="right", padx=(k.s(6), 0))
+            ent = k.entry(line, "", r["text"])
+            k.button(line, L("Correct", "ঠিক আছে"), lambda r=r, e=ent: (self.trainer.review_clip(r["id"], e.get()), refresh()), small=True).pack(side="right", padx=(k.s(8), 0))
+            ent.pack(side="left", fill="x", expand=True)
+
+    def _play_clip(self, row: dict) -> None:
+        try:
+            import wave
+
+            import numpy as np
+            import sounddevice as sd
+
+            with wave.open(str(self.trainer.training_dir / row["audio"])) as w:
+                sd.play(np.frombuffer(w.readframes(w.getnframes()), "<i2"), w.getframerate())
+        except Exception as exc:
+            self._show_toast(str(exc), warn=True)
+
     def _clear_history(self) -> None:
         from tkinter import messagebox
 
@@ -829,11 +902,7 @@ class SettingsUI:
         c = k.card(body)
 
         def fix(a: str, v: str) -> None:
-            self.trainer.record_training_sample(
-                raw_asr=a, corrected_text=v, primary_lang=self.cfg["language"],
-                pcm16_bytes=bytes(self._session_pcm_buf) if self.cfg.get("save_training_audio") else None,
-                save_audio=bool(self.cfg.get("save_training_audio", False)),
-            )
+            self.trainer.record_training_sample(raw_asr=a, corrected_text=v, primary_lang=self.cfg["language"])
             self._show_toast(L(f"Learned: {a} → {v}", f"শিখে নিয়েছে: {a} → {v}"))
             refresh()
 
@@ -1052,8 +1121,8 @@ class SettingsUI:
         k.segmented(right, [("en", "English"), ("bn", "বাংলা")], self.cfg["ui_language"], self._set_ui_lang).pack()
         k.separator(c, 2)
         right = k.row(c, L("Theme", "থিম"))
-        k.segmented(right, [(t, self.THEMES[t]["label"]) for t in ("graphite", "midnight", "nordic", "paper", "sand")],
-                    self.cfg["theme"], self._set_theme).pack()
+        k.theme_picker(c, [(t, self.THEMES[t]) for t in ("graphite", "midnight", "nordic", "paper", "sand")],
+                       self.cfg["theme"], self._set_theme).pack(anchor="w", pady=(0, k.s(8)))
         k.separator(c, 2)
         self._cfg_toggle(c, "auto_sync_system_theme", L("Match the system", "সিস্টেমের সাথে মিলিয়ে"),
                          L("Graphite in dark mode, Warm Paper in light mode.", "ডার্ক মোডে Graphite, লাইট মোডে Warm Paper।"),
@@ -1234,9 +1303,6 @@ class SettingsUI:
         c = k.card(body)
         self._cfg_toggle(c, "incognito_mode", L("Private mode", "প্রাইভেট মোড"),
                          L("Nothing you dictate is added to history, statistics or templates.", "যা বলবেন তা হিস্ট্রি, হিসাব বা টেমপ্লেটে জমা হবে না।"))
-        k.separator(c, 2)
-        self._cfg_toggle(c, "save_training_audio", L("Keep recordings for training", "ট্রেনিংয়ের জন্য রেকর্ড রাখা"),
-                         L("Saved in user_data/training on this computer only.", "শুধু এই কম্পিউটারের user_data/training ফোল্ডারে থাকে।"))
         k.separator(c, 2)
         self._cfg_toggle(c, "local_bridge_enabled", L("Connect the browser extension", "ব্রাউজার এক্সটেনশনের সংযোগ"),
                          L("Only programs on this computer can reach it.", "শুধু এই কম্পিউটারের প্রোগ্রাম এটা ব্যবহার করতে পারে।"), True,

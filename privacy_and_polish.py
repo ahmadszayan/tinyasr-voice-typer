@@ -127,10 +127,10 @@ class CapsuleDisplayConfig:
         if self.mode == "mini_dot":
             return (42, 42)
         if self.size == "compact":
-            return (248, 40)
+            return (140, 36)
         if self.size == "large":
-            return (344, 54)
-        return (296, 48)
+            return (206, 50)
+        return (172, 42)
 
     def clamped_opacity(self) -> float:
         return round(max(0.45, min(1.0, float(self.opacity))), 2)

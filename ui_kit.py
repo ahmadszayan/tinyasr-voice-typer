@@ -45,6 +45,69 @@ def rounded_image(w: int, h: int, r: int, fill: str, outline: str, bg: str, line
     return img.resize((w, h), Image.Resampling.LANCZOS)
 
 
+def render_logo(size: int, top: str = "#2C3240", bottom: str = "#15171C", bar: str = "#F1F3F6",
+                cursor: str = "#7FA0DC") -> Image.Image:
+    """The app icon: sound bars around a text cursor (voice becomes typing)."""
+    big = max(256, size * 4)
+    small = size <= 24
+    grad = Image.new("RGB", (1, big))
+    for y in range(big):
+        grad.putpixel((0, y), tuple(int(mix(top, bottom, y / (big - 1))[i:i + 2], 16) for i in (1, 3, 5)))
+    mask = Image.new("L", (big, big), 0)
+    m = 0 if small else big * 0.03
+    ImageDraw.Draw(mask).rounded_rectangle([m, m, big - 1 - m, big - 1 - m], radius=big * 0.235, fill=255)
+    img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    img.paste(grad.resize((big, big)), (0, 0), mask)
+    d = ImageDraw.Draw(img)
+    if not small:
+        d.rounded_rectangle([m, m, big - 1 - m, big - 1 - m], radius=big * 0.235, outline=mix(top, bar, 0.16), width=max(1, big // 110))
+    w = big * (0.115 if small else 0.075)
+    bars = ((-0.27, 0.28), (0.27, 0.28)) if small else ((-0.29, 0.15), (-0.165, 0.33), (0.165, 0.33), (0.29, 0.15))
+    for dx, h in bars:
+        x = big * (0.5 + dx)
+        d.rounded_rectangle([x - w / 2, big * (0.5 - h / 2), x + w / 2, big * (0.5 + h / 2)], radius=w / 2, fill=bar)
+    c, t, b, s = big / 2, big * 0.22, big * 0.78, big * (0.11 if small else 0.085)
+    d.rounded_rectangle([c - w / 2, t, c + w / 2, b], radius=w / 2, fill=cursor)
+    for y in (t, b - w * 0.8):
+        d.rounded_rectangle([c - s, y, c + s, y + w * 0.8], radius=w * 0.4, fill=cursor)
+    return img.resize((size, size), Image.Resampling.LANCZOS)
+
+
+@lru_cache(maxsize=64)
+def nav_icon(name: str, size: int, color: str) -> Image.Image:
+    """Small line icons for the sidebar, drawn on a 24-unit grid."""
+    u = size * 4 / 24
+    img = Image.new("RGBA", (size * 4, size * 4), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    w = max(1, round(1.8 * u))
+
+    def path(*pts: tuple[float, float]) -> None:
+        d.line([(x * u, y * u) for x, y in pts], fill=color, width=w, joint="curve")
+        for x, y in (pts[0], pts[-1]):
+            d.ellipse([x * u - w / 2, y * u - w / 2, x * u + w / 2, y * u + w / 2], fill=color)
+
+    def ring(x0: float, y0: float, x1: float, y1: float) -> None:
+        d.ellipse([x0 * u, y0 * u, x1 * u, y1 * u], outline=color, width=w)
+
+    if name == "home":
+        path((3.5, 11.5), (12, 4), (20.5, 11.5))
+        path((6, 10), (6, 20), (18, 20), (18, 10))
+    elif name == "languages":
+        ring(3, 3, 21, 21)
+        ring(8, 3, 16, 21)
+        path((4, 12), (20, 12))
+    elif name == "tools":
+        for x, h in ((4, 2), (8, 5), (12, 8.5), (16, 5), (20, 2)):
+            path((x, 12 - h), (x, 12 + h))
+    elif name == "rules":
+        path((13, 3), (5.5, 13.5), (11.5, 13.5), (10.5, 21), (18.5, 10), (12.5, 10), (13, 3))
+    else:
+        for y, x in ((6, 15), (12, 8), (18, 13)):
+            path((3.5, y), (20.5, y))
+            d.ellipse([(x - 2.7) * u, (y - 2.7) * u, (x + 2.7) * u, (y + 2.7) * u], fill=color)
+    return img.resize((size, size), Image.Resampling.LANCZOS)
+
+
 @lru_cache(maxsize=64)
 def switch_image(w: int, h: int, on: bool, track: str, knob: str, outline: str, bg: str) -> Image.Image:
     img = Image.new("RGB", (w * _SS, h * _SS), bg)
@@ -96,14 +159,17 @@ class Kit:
             lbl.bind("<Configure>", lambda e: lbl.configure(wraplength=e.width) if e.width > 20 else None)
         return lbl
 
-    def card(self, parent: Any, pad: int = 16, gap: int = 12) -> Any:
+    def card(self, parent: Any, pad: int = 18, gap: int = 14, tint: bool = False) -> Any:
         """A rounded card. Returns the inner frame to put content in."""
-        p, r = self.p, self.s(10)
-        outer = self.tk.Frame(parent, bg=p["card_border"])
+        p, r = self.p, self.s(12)
+        fill, line = p["card_bg"], p["card_border"]
+        if tint:
+            fill, line = mix(fill, p["accent"], 0.13), mix(line, p["accent"], 0.30)
+        outer = self.tk.Frame(parent, bg=line)
         outer.pack(fill="x", pady=(0, self.s(gap)))
-        inner = self.tk.Frame(outer, bg=p["card_bg"], padx=self.s(pad), pady=self.s(pad - 4))
+        inner = self.tk.Frame(outer, bg=fill, padx=self.s(pad), pady=self.s(pad - 4))
         inner.pack(fill="both", expand=True, padx=1, pady=1)
-        self.round_corners(outer, r, p["card_bg"], p["card_border"], parent["bg"])
+        self.round_corners(outer, r, fill, line, parent["bg"])
         return inner
 
     def round_corners(self, outer: Any, r: int, fill: str, line: str, bg: str) -> list:
@@ -142,6 +208,38 @@ class Kit:
                   on_change: Callable[[Any], Any]) -> "Segmented":
         return Segmented(self, parent, options, value, on_change)
 
+    def theme_picker(self, parent: Any, themes: Sequence[tuple[str, dict]], value: str, on_change: Callable[[str], Any]) -> Any:
+        """Small previews of each theme; the chosen one has a ring."""
+        box = self.frame(parent)
+        w, h, r = self.s(112), self.s(66), self.s(9)
+        for key, t in themes:
+            cell = self.frame(box)
+            cell.pack(side="left", padx=(0, self.s(10)))
+            on = key == value
+            im = Image.new("RGB", (w * 2, h * 2), cell["bg"])
+            d = ImageDraw.Draw(im)
+            d.rounded_rectangle([1, 1, w * 2 - 2, h * 2 - 2], radius=r * 2, fill=t["win_bg"],
+                                outline=self.p["accent"] if on else self.p["card_border"], width=self.s(5 if on else 2))
+            x, y, W, H = w * 0.18, h * 0.3, w * 2, h * 2
+            d.rounded_rectangle([x, y, W * 0.30, H - y], radius=r, fill=t["sidebar_bg"], outline=t["card_border"])
+            d.rounded_rectangle([W * 0.35, y, W - x, H - y], radius=r, fill=t["card_bg"], outline=t["card_border"])
+            d.rounded_rectangle([W * 0.41, H * 0.30, W * 0.72, H * 0.37], radius=4, fill=t["fg"])
+            d.rounded_rectangle([W * 0.41, H * 0.46, W * 0.80, H * 0.51], radius=3, fill=t["fg_muted"])
+            d.rounded_rectangle([W * 0.41, H * 0.61, W * 0.60, H * 0.74], radius=8, fill=t["accent"])
+            pic = ImageTk.PhotoImage(im.resize((w, h), Image.Resampling.LANCZOS), master=cell)
+            b = self.tk.Label(cell, image=pic, bd=0, bg=cell["bg"], cursor="hand2", takefocus=1)
+            b.image = pic
+            b.pack()
+            name = self.label(cell, t["label"], 9, fg=self.p["fg" if on else "fg_muted"])
+            name.configure(anchor="center", cursor="hand2")
+            name.pack(fill="x", pady=(self.s(5), 0))
+            b.bind("<FocusIn>", lambda e, n=name: n.configure(fg=self.p["accent"]))
+            b.bind("<FocusOut>", lambda e, n=name, on=on: n.configure(fg=self.p["fg" if on else "fg_muted"]))
+            for widget, evs in ((b, ("<ButtonRelease-1>", "<Return>", "<space>")), (name, ("<ButtonRelease-1>",))):
+                for ev in evs:
+                    widget.bind(ev, lambda e, key=key: on_change(key))
+        return box
+
     def dropdown(self, parent: Any, options: Sequence[tuple[Any, str]], value: Any,
                  on_change: Callable[[Any], Any], max_chars: int = 34) -> "Button":
         """A button that opens a themed menu; the button shows the current choice."""
@@ -176,7 +274,7 @@ class Kit:
     def row(self, parent: Any, title: str, desc: str = "") -> Any:
         """A settings row: title and description left, returned frame on the right."""
         line = self.frame(parent)
-        line.pack(fill="x", pady=self.s(7))
+        line.pack(fill="x", pady=self.s(9))
         right = self.frame(line)
         right.pack(side="right", padx=(self.s(16), 0))
         left = self.frame(line)
@@ -210,11 +308,11 @@ class Button:
         return canvas
 
     def __init__(self, kit: Kit, parent: Any, text: str, command: Callable[[], Any], kind: str = "secondary",
-                 small: bool = False, chevron: bool = False, min_width: int = 0, align: str = "center",
+                 small: bool = False, chevron: bool = False, min_width: int = 0, align: str = "center", icon: str = "",
                  _canvas: Any = None) -> None:
         self.kit, self.c, self.text, self.command = kit, _canvas, text, command
         self.kind, self.small, self.chevron = kind, small, chevron
-        self.min_width, self.align = min_width, align
+        self.min_width, self.align, self.icon = min_width, align, icon
         self.enabled, self.hover, self.down, self.focused = True, False, False, False
         c = self.c
         c.configure(cursor="hand2")
@@ -236,7 +334,7 @@ class Button:
         self.fnt = k.font(9 if self.small else 10, self.kind == "primary")
         f = tkfont.Font(root=self.c, font=self.fnt)
         padx = k.s(10 if self.small else 14)
-        self.h = f.metrics("linespace") + k.s(9 if self.small else 13)
+        self.h = f.metrics("linespace") + k.s(9 if self.small else (17 if self.icon else 13))
         self.w = max(k.s(self.min_width), f.measure(self.text) + 2 * padx + (k.s(16) if self.chevron else 0))
         self.padx = padx
         self.c.configure(width=self.w, height=self.h)
@@ -268,10 +366,15 @@ class Button:
         k, c = self.kit, self.c
         fill, fg, line = self._colors()
         c.delete("all")
-        self.img = ImageTk.PhotoImage(rounded_image(self.w, self.h, k.s(7), fill, line, c["bg"]), master=c)
+        self.img = ImageTk.PhotoImage(rounded_image(self.w, self.h, k.s(9), fill, line, c["bg"]), master=c)
         c.create_image(0, 0, anchor="nw", image=self.img)
         cy = self.h // 2
-        if self.align == "left" or self.chevron:
+        if self.icon:
+            tint = k.p["fg"] if self.kind == "selected" else fg
+            self.icon_img = ImageTk.PhotoImage(nav_icon(self.icon, k.s(17), tint), master=c)
+            c.create_image(self.padx, cy, anchor="w", image=self.icon_img)
+            c.create_text(self.padx + k.s(28), cy, text=self.text, fill=fg, font=self.fnt, anchor="w")
+        elif self.align == "left" or self.chevron:
             c.create_text(self.padx, cy, text=self.text, fill=fg, font=self.fnt, anchor="w")
         else:
             c.create_text(self.w // 2, cy, text=self.text, fill=fg, font=self.fnt)
@@ -423,6 +526,8 @@ class Segmented:
                           cursor="hand2", takefocus=1)
         c.value, c.hover, c.focused = value, None, False
         track = p["input_bg"]
+        light = int(p["win_bg"][1:3], 16) > 128
+        pick = p["card_bg"] if light else mix(p["btn_bg"], p["fg"], 0.10)
 
         def draw() -> None:
             c.delete("all")
@@ -434,9 +539,9 @@ class Segmented:
                 sel = v == c.value
                 if sel:
                     c.selimg = ImageTk.PhotoImage(
-                        rounded_image(w, h - 2 * pad, kit.s(6), p["accent"], p["accent"], track), master=c)
+                        rounded_image(w, h - 2 * pad, kit.s(6), pick, mix(pick, p["fg"], 0.12), track), master=c)
                     c.create_image(x, pad, anchor="nw", image=c.selimg)
-                fg = p["accent_fg"] if sel else (p["fg"] if c.hover == v else p["fg_muted"])
+                fg = p["fg"] if sel else (p["fg"] if c.hover == v else p["fg_muted"])
                 c.create_text(x + w // 2, h // 2, text=lab, fill=fg, font=fnt)
                 x += w
 

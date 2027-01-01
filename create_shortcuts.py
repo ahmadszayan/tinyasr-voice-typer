@@ -23,24 +23,14 @@ IS_LINUX = sys.platform.startswith("linux")
 
 
 def generate_app_icon(out_ico: Path) -> Path:
-    """Generate a clean muted Graphite studio microphone `.ico` file using Pillow."""
+    """Write the app icon as a multi-size `.ico` file."""
     out_ico.parent.mkdir(parents=True, exist_ok=True)
     try:
-        from PIL import Image, ImageDraw
+        from ui_kit import render_logo
 
-        size = 256
-        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(img)
-        # Matte Graphite rounded square
-        draw.rounded_rectangle([12, 12, size - 12, size - 12], radius=56, fill=(23, 24, 28, 255), outline=(56, 60, 70, 255), width=6)
-        # Minimal monochrome mic capsule
-        draw.rounded_rectangle([104, 58, 152, 148], radius=24, fill=(236, 238, 242, 255))
-        # Restrained studio terracotta arc
-        draw.arc([72, 92, 184, 186], start=0, end=180, fill=(217, 107, 82, 255), width=14)
-        # Stand
-        draw.line([128, 184, 128, 210], fill=(236, 238, 242, 255), width=14)
-        draw.line([96, 210, 160, 210], fill=(236, 238, 242, 255), width=14)
-        img.save(out_ico, format="ICO", sizes=[(256, 256), (64, 64), (48, 48), (32, 32), (16, 16)])
+        sizes = [256, 128, 64, 48, 32, 24, 16]
+        imgs = [render_logo(s) for s in sizes]
+        imgs[0].save(out_ico, format="ICO", sizes=[(s, s) for s in sizes], append_images=imgs[1:])
     except Exception:
         pass
     return out_ico
