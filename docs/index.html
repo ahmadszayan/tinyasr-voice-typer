@@ -183,7 +183,7 @@
       <button class="theme-pill active" onclick="setInstall('winget', this)">Windows (WinGet)</button>
       <button class="theme-pill" onclick="setInstall('scoop', this)">Windows (Scoop)</button>
       <button class="theme-pill" onclick="setInstall('linux', this)">Linux (X11 / Wayland)</button>
-      <button class="theme-pill" onclick="setInstall('macos', this)">macOS (Homebrew)</button>
+      <button class="theme-pill" onclick="setInstall('macos', this)">macOS</button>
       <button class="theme-pill" onclick="setInstall('portable', this)">Portable USB</button>
     </div>
     <div class="code-box">
@@ -221,9 +221,9 @@
 <script>
 const CMDS = {
   winget: "winget install AhmadSZayan.TinyASRVoiceTyper",
-  scoop: "scoop install packaging/scoop/tinyasr-voice-typer.json",
+  scoop: "scoop bucket add tinyasr https://github.com/ahmadszayan/tinyasr-voice-typer; scoop install tinyasr/tinyasr-voice-typer",
   linux: "./install_linux.sh && ./run_linux.sh",
-  macos: "brew install --cask tinyasr-voice-typer",
+  macos: "./install_macos.sh && ./run_macos.sh",
   portable: "python app.py --portable"
 };
 function setSiteTheme(name, el) {
