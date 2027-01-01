@@ -9,12 +9,11 @@
 Supports all **74 official TinyASR languages** (including English, Bengali + Banglish code-switching, Hindi, Arabic, Spanish, French, German, and more) with zero cloud APIs, zero GPU requirements, and zero subscriptions.
 
 <p align="center">
-  <img src="docs/assets/demo_capsule.gif" alt="TinyASR Floating Capsule Demo" width="440" />
+  <img src="docs/assets/hero_banner.jpg" alt="TinyASR Voice Typer — 100% Offline, CPU-Only, 74 Languages" width="100%" />
 </p>
 
 <p align="center">
-  <img src="docs/assets/preview_graphite.png" alt="TinyASR Graphite Dark Theme" width="48%" />
-  <img src="docs/assets/preview_warm_paper.png" alt="TinyASR Warm Paper Light Theme" width="48%" />
+  <img src="docs/assets/studio_themes.jpg" alt="TinyASR Graphite Dark & Warm Paper Light Themes" width="100%" />
 </p>
 
 ## 1-Click Installation
