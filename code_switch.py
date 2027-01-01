@@ -78,6 +78,9 @@ def format_code_switch_text(text: str, lang_code: str = "bn") -> str:
     # Normalize technical terms & brands cleanly even when attached to Bengali suffixes (e.g. github-এ)
     out = _TECH_PATTERN.sub(lambda m: _TECH_CANONICAL[m.group(1).lower()], raw)
 
+    # The engine can end a Bengali sentence with both marks ("।."); keep a single dari.
+    out = re.sub(r"।(?:\s*[।.])+", "।", out)
+
     bn_count = len(_BN_CHAR_RE.findall(out))
     en_count = len(_LATIN_CHAR_RE.findall(out))
 

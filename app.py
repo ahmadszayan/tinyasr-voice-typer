@@ -1121,6 +1121,8 @@ class TinyASRCapsuleApp(SettingsUI):
         self._last_voice_ts = 0.0
         self._session_id = 0
         self._feed_lock = threading.Lock()
+        self._commit_queue: queue.Queue = queue.Queue()
+        threading.Thread(target=self._commit_worker, daemon=True, name="CommitWorker").start()
         self._lid_state = "off"       # off | waiting | running | done
         self._lid_buf = bytearray()
         self._clip_warned = False
@@ -1793,6 +1795,17 @@ class TinyASRCapsuleApp(SettingsUI):
         self._hide_preview()
         self._redraw_capsule()
 
+    def _commit_worker(self) -> None:
+        """Type sentences one at a time, so a slow one cannot be overtaken by the next."""
+        while True:
+            item = self._commit_queue.get()
+            if item is None:
+                return
+            try:
+                self._handle_committed_text(*item)
+            except Exception as exc:
+                self._ui_queue.put(("toast", str(exc), True))
+
     def _handle_committed_text(self, raw_text: str, lang_code: str) -> None:
         self.idle_unloader.touch()
         self.incognito.enabled = bool(self.cfg.get("incognito_mode", False))
@@ -2018,7 +2031,7 @@ class TinyASRCapsuleApp(SettingsUI):
                     if self._recording and self._hf_session:
                         self.stop_recording(flush=True)
                 elif kind == "commit":
-                    threading.Thread(target=self._handle_committed_text, args=(ev[1], ev[2]), daemon=True).start()
+                    self._commit_queue.put((ev[1], ev[2]))
                 elif kind == "toast":
                     self._show_toast(ev[1], warn=bool(ev[2]))
                 elif kind == "session_resume":
@@ -2206,6 +2219,7 @@ class TinyASRCapsuleApp(SettingsUI):
             self.quit_app()
 
     def quit_app(self) -> None:
+        self._commit_queue.put(None)
         try:
             self.audio_ducker.restore()
             self.sys_monitor.stop()
@@ -2272,6 +2286,8 @@ class TinyASRCapsuleApp(SettingsUI):
         if session_id != self._session_id or not self._recording or self._lid_state != "running":
             return
         cur = self.cfg["language"]
+        if cur == "bn" and code == "en":
+            code = cur  # The Bangla pack also writes English; the English pack cannot write Bangla.
         if code == cur or not is_pack_installed(code, self.models_dir):
             self._lid_state = "done"
             self._lid_buf.clear()
